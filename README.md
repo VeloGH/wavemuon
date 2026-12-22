@@ -1,13 +1,14 @@
 # WaveMuon v3: Distribution-Free, Zero-Overhead Spectral Wavelet Gating Unifying Matrix Optimization Across Pretraining, RLVR, and MoE
 
-[![Paper](https://img.shields.io/badge/Paper-22%20Pages%20PDF%20%28v2%29-b31b1b.svg)](paper/main.pdf)
+[![Paper v3](https://img.shields.io/badge/Paper%20%28v3%29-23%20Pages%20PDF-b31b1b.svg)](paper/main_v3.pdf)
+[![Paper v2](https://img.shields.io/badge/Paper%20%28v2%29-22%20Pages%20PDF-7f8c8d.svg)](paper/main.pdf)
 [![Lean 4](https://img.shields.io/badge/Lean%204-90%20Theorems%20%7C%200%20sorry-2e7d32.svg)](lean/WaveMuon.lean)
 [![Verification](https://img.shields.io/badge/Audit%20Suite-40%2F40%20PASS-1565c0.svg)](src/verify_all.py)
 [![License](https://img.shields.io/badge/License-MIT-555555.svg)](LICENSE)
 
 **Author:** VeloGH
 
-> **Release Note (v3.0.0):** This release ships the **WaveMuon v3** optimizer (`src/wavemuon.py`), **90 machine-checked Lean 4 theorems** (0 `sorry`, 16 `#print axioms` checks), **40/40 verification checks** (35 NumPy/math checks + 5 PyTorch integration checks), and full **A100-40GB `bf16` Track A–D benchmarks** (`results/exp_v3_gpu_results.json`, `results/v3_cpu_ablation_results.json`). Note that `paper/main.pdf` currently documents the **v1/v2 manuscript (22 pages, Theorems 1–7)**; the v3 paper update is pending.
+> **Release Note (v3.0.0):** This release ships the **WaveMuon v3** optimizer (`src/wavemuon.py`), the complete **23-page WaveMuon v3 research paper** ([`paper/main_v3.pdf`](paper/main_v3.pdf) / [`paper/main_v3.tex`](paper/main_v3.tex), alongside the preserved 22-page v1/v2 paper [`paper/main.pdf`](paper/main.pdf)), **90 machine-checked Lean 4 theorems** (0 `sorry`, 16 `#print axioms` checks), **40/40 verification checks** (35 NumPy/math checks + 5 PyTorch CPU integration checks), and full **A100-40GB `bf16` Track A–D benchmarks** (`results/exp_v3_gpu_results.json`, `results/v3_cpu_ablation_results.json`).
 
 ---
 
@@ -28,8 +29,8 @@ Building directly on this spectral-band shaping literature rather than claiming 
 5. **v2 Core Upgrades (Theorems 5–7):** Zero-extra-matmul 15-matmul filtration $`(X_0, X_1, X_5)`$, unbiased remainder-absorbing block sketch, von Neumann first-difference detrended variance (**800× less drift bias vs pre-update EMA / 722× vs post-update** at $`d=0.95`$), and confidence-gated redistribution ($`w_{\mathrm{conf}} = \max(0, 2g_{\max}-1)^2`$, capped at $`\rho_{\max} = 5/4`$, preserving $`\|\Delta\|_{\mathrm{op}} \le 1`$ when $`g_{\max} \le 1/2`$).
 6. **v3 Upgrades (Lean 4 Theorems J–L, `WaveMuonV3.from_model`):**
    - **15-Matmul Cubic-Quintic High-Pass Recovery (Theorem J):** Factors Step 1 of $`p_{\mathrm{opt}}`$ as $`F_0^{\mathrm{v3}}(s) = 2s^3 - s^5`$ and $`X_1 = \frac{9}{4}X_0 - \frac{5}{4}F_0^{\mathrm{v3}}`$, recovering super-linear high-pass filtering (200× sharper suppression at $`s=0.05`$ vs v2's linear floor) with **0 extra matmuls** over vanilla Muon `NS5`.
-   - **Noise-Floor Thresholded James–Stein Gate (Theorem K):** $`g_k^{\mathrm{v3}} = \mathbf{1}_{\bar{b}_k > 0} \cdot \frac{(z_k^2 - \tau_0)_+}{(z_k^2 - \tau_0)_+ + c_0}`$ ($`\tau_0 = 1, c_0 = 1`$) cuts pure-noise mean leakage from 0.173 to 0.075 (zeroing 84.1% of pure-noise draws) while keeping $`g(z=4) = 0.9375`$.
-   - **Cache-Line Stratified Disjoint Block Sketch & Adaptive Width:** Unbiased even on prime dimensions (e.g., $`D=1009`$), paired with dwell-window variance and adaptive sketch width to reduce wide-MLP sketch variance.
+   - **Noise-Floor Thresholded James–Stein Gate (Theorem K):** $`g_k^{\mathrm{v3}} = \mathbf{1}_{\bar{b}_k > 0} \cdot \frac{(z_k^2 - \tau_0)_+}{(z_k^2 - \tau_0)_+ + c_0}`$ ($`\tau_0 = 1, c_0 = 1`$) cuts pure-noise mean leakage $`2.28\times`$ from `0.172` to `0.0753` (zeroing `84.1%` of pure-noise draws) while keeping $`g(z=4) = 0.9375`$.
+   - **Adaptive Cache-Line Stratified Partition Sketch:** Scales sketch width as $`r(D) = \min(D, \max(64, 16\lceil 2\sqrt{D}/16\rceil))`$ over disjoint 16-column tiles (strictly unbiased even on prime dimensions such as $`D=1009`$, verified to $`6.02\times 10^{-14}`$), paired with von Neumann detrended first-difference variance to recover wide-MLP gates.
    - **Hierarchical Empirical-Bayes Pooling (Theorem L) & Persistent Per-Expert Sketches:** Shrinks noisy per-head/per-expert estimates toward layer-pooled priors and keeps per-expert `Y_prev` persistent across sparse MoE visits (`4.6×` higher Auto-Sleep rate on 16-expert MoE).
    - **Chunked Cross-Layer Shape Bucketing & Optional CPU Momentum Offload (`mom_offload=True`):** Batches identical matrix shapes across layers (collapsing `Qwen2.5-1.5B` per-head latency from `677.1 ms` unbucketed to `423.9 ms`, faster than fixed-filter Pion) and runs 6.9B `OLMoE-1B-7B` GRPO cleanly on a 40GB A100.
 
@@ -156,10 +157,13 @@ wavemuon/
 │   ├── lean-toolchain                   # Pinned toolchain: leanprover/lean4:v4.37.1
 │   └── WaveMuon.lean                    # 90 standalone Lean 4 theorems (0 sorry, 16 #print axioms)
 ├── paper/
-│   ├── main.tex                         # Full v1/v2 LaTeX manuscript (Theorems 1–7, Algs 1–2, Exps A–D)
-│   ├── main.pdf                         # Compiled 22-page v1/v2 paper
+│   ├── main_v3.tex                      # Complete WaveMuon v3 LaTeX manuscript (Theorems 1–8, Exps A–F)
+│   ├── main_v3.pdf                      # Compiled 23-page WaveMuon v3 paper
+│   ├── main.tex                         # Preserved v1/v2 LaTeX manuscript (Theorems 1–7, Exps A–D)
+│   ├── main.pdf                         # Preserved 22-page v1/v2 paper
 │   ├── references.bib                   # Complete verified bibliography
-│   └── fig1..fig6.pdf                   # Publication vector figures (Figs 1–6)
+│   ├── fig1..fig6.pdf                   # v1/v2 publication vector figures (Figs 1–6)
+│   └── fig7..fig9_v3_*.pdf              # v3 publication vector figures (Figs 7–9)
 ├── results/
 │   ├── cpu_multistep_results.json       # Controlled river-valley, regime-shift, noisy MLP benchmarks
 │   ├── exp_a_pretrain_results.json      # Tesla T4 30M GPT pretraining (8 optimizers)
@@ -178,7 +182,8 @@ wavemuon/
     ├── exp_v2_pretrain_ablation.py      # Experiment C: A100 3-seed pretraining & MoE ablation
     ├── exp_v2_rlvr_scale.py             # Experiment D: 3-seed Qwen2.5-1.5B & OLMoE-1B-7B GRPO
     ├── exp_v3_gpu_eval.py               # v3 Phase 3 A100 Tracks A–D GPU benchmark suite
-    └── generate_*_figure.py             # Reproducible figure generation scripts (Figs 1–6)
+    ├── generate_v3_figures.py           # Reproducible WaveMuon v3 figure script (Figs 7–9)
+    └── generate_*_figure.py             # Reproducible v1/v2 figure scripts (Figs 1–6)
 ```
 
 ---
@@ -198,13 +203,14 @@ lean lean/WaveMuon.lean
 # 4. Run WaveMuon v3 CPU ablations
 python src/bench_v3_cpu.py
 
-# 5. Regenerate all 6 v1/v2 publication figures from saved results
+# 5. Regenerate all publication figures (v1/v2 Figs 1–6 + v3 Figs 7–9) from saved results
 python src/generate_theory_figures.py
 python src/generate_cpu_benchmark_figure.py
 python src/generate_exp_a_figure.py
 python src/generate_exp_b_figure.py
 python src/generate_v2_pretrain_figure.py
 python src/generate_v2_rlvr_figure.py
+python src/generate_v3_figures.py
 
 # 6. Run WaveMuon with Hugging Face TRL GRPOTrainer (requires CUDA GPU)
 python examples/trl_grpo_wavemuon.py --model Qwen/Qwen2.5-1.5B-Instruct --lr 5e-5
