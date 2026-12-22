@@ -67,6 +67,23 @@ confidence-gated redistribution):
       `alphaRed = min(ρ_max, 1 + wConf * excess)`, proving exact deactivation (`wConf = 0`)
       for `g_max ≤ 1/2`, `1 ≤ alphaRed ≤ ρ_max`, and unconditional `0 ≤ alphaRed * Φ ≤ ρ_max`.
 
+  * Theorem J (v3, `v3_step1_factorization`, `v3_mid_band_and_collinearity`, `v3_f0_endpoints`,
+               `v3_f0_nonneg`, `v3_f0_le_id`, `v3_highpass_cubic_bound`, `v3_f0_monotone_unit`,
+               `v3_iter5_chain_ordered`, `v3_iter5_gated_bounds`):
+      15-matmul cubic-quintic high-pass filtration `F0_v3(s) = 2s^3 - s^5`, exact zero-extra-matmul
+      Step-1 identity `4 p_opt(s) = 9s - 5 F0_v3(s)`, collinearity of `X1 - X0`, finite-diff
+      monotonicity on `[0, 1]`, cubic `2 s^3` noise bound, and end-to-end 5-fold `[0, 1]` safety.
+
+  * Theorem K (v3, `v3_js_gate_zero_below_tau`, `clampNonneg_nonneg`, `clampNonneg_mono`,
+               `v3_js_gate_bounds`, `v3_js_gate_monotone`, `v3_js_gate_le_wiener`):
+      Noise-floor thresholded positive-part James-Stein gate `(z^2 - τ)_+ / ((z^2 - τ)_+ + c0)`:
+      exact zero for `z^2 ≤ τ`, `[0, 1]` bounds, monotonicity, and strict dominance `≤ g_Wiener`.
+
+  * Theorem L (v3, `eb_shrink_convex_bounds`, `eb_shrunk_var_nonneg`, `eb_shrunk_var_reduction`,
+               `eb_shrunk_var_le_unit`):
+      Hierarchical Empirical-Bayes unit pooling convex range preservation and quantitative
+      variance reduction `θ^2 v_h + (1 - θ)^2 v_pool + 2 θ (1 - θ) v_h ≤ v_h`.
+
 Scope note: Matrix SVD decompositions, analytic derivatives, Wick contractions, and
 stochastic expectations are proved analytically in Sections 2-4 of the paper and checked
 numerically in `src/verify_all.py`.
@@ -997,7 +1014,307 @@ theorem redist_spectral_safety {ρ_max g_max excess Φ : R}
 end V2EnergyRedistribution
 
 -- =============================================================================
--- AXIOM AUDIT: Verify zero custom axioms across all 9 theorem families
+-- THEOREM J (v3): 15-Matmul Cubic-Quintic High-Pass Filtration (F0 = 2s^3 - s^5)
+-- =============================================================================
+section V3CubicQuinticFiltration
+
+variable {R : Type} [OCR : OrderedCommRing R]
+
+/-- Step-1 factored cubic-quintic high-pass basis `F0_v3(s) = 2 s^3 - s^5 = s^3 (2 - s^2)`. -/
+def f0V3 (s : R) : R :=
+  2 * s ^ 3 - s ^ 5
+
+/-- Exact zero-extra-matmul Step-1 factorization: `4 p_opt(s) = 9 s - 5 (2 s^3 - s^5)`,
+    showing `X1 = (9/4) X0 - (5/4) F0_v3` reuses the exact same 3 Step-1 matmuls (15 total). -/
+theorem v3_step1_factorization (s : R) :
+    pOpt4 s = 9 * s - 5 * f0V3 s := by
+  unfold pOpt4 f0V3
+  grind
+
+/-- Exact v3 mid-band formula `D1_v3(s) = s - F0_v3(s) = s (1 - s^2)^2` AND exact collinearity
+    `pOpt4(s) - 4 s = 5 (s - F0_v3(s))` (proving `X1 - X0 = (5/4) D1_v3(s)` is redundant as a 4th band). -/
+theorem v3_mid_band_and_collinearity (s : R) :
+    (s - f0V3 s = s * (1 - s ^ 2) ^ 2)
+    ∧ (pOpt4 s - 4 * s = 5 * (s - f0V3 s)) := by
+  unfold f0V3 pOpt4
+  constructor <;> grind
+
+/-- Exact boundary values `F0_v3(0) = 0`, `F0_v3(1) = 1`, and zero mid-band endpoints. -/
+theorem v3_f0_endpoints :
+    f0V3 (0 : R) = 0 ∧ f0V3 (1 : R) = 1
+    ∧ ((0 : R) - f0V3 0 = 0) ∧ ((1 : R) - f0V3 1 = 0) := by
+  unfold f0V3
+  refine ⟨by grind, by grind, by grind, by grind⟩
+
+/-- Non-negativity `0 ≤ F0_v3(s)` on `[0, 1]`, via `2 s^3 - s^5 = s^3 (1 + (1 - s^2))`. -/
+theorem v3_f0_nonneg {s : R} (hs0 : (0 : R) ≤ s) (hs1 : s ≤ 1) :
+    (0 : R) ≤ f0V3 s := by
+  unfold f0V3
+  have hs2_le : s ^ 2 ≤ 1 := by
+    have hm := mul_le_of_le_one hs0 hs1
+    have hsq : s * s = s ^ 2 := by grind
+    rw [← hsq]; exact OCR.le_trans hm hs1
+  have hs3 : (0 : R) ≤ s ^ 3 := by
+    have h : s ^ 3 = (s * s) * s := by grind
+    rw [h]; exact OCR.mul_nonneg (sq_nonneg s) hs0
+  have hfac : 2 * s ^ 3 - s ^ 5 = s ^ 3 * (1 + (1 - s ^ 2)) := by grind
+  rw [hfac]
+  exact OCR.mul_nonneg hs3 (add_nonneg OCR.zero_le_one (sub_nonneg_of_le hs2_le))
+
+/-- Upper bound `F0_v3(s) ≤ s` for ALL `s ≥ 0`, via `s - F0_v3(s) = s (1 - s^2)^2 ≥ 0`. -/
+theorem v3_f0_le_id {s : R} (hs0 : (0 : R) ≤ s) :
+    f0V3 s ≤ s := by
+  apply le_of_sub_nonneg
+  have h := (v3_mid_band_and_collinearity s).1
+  rw [h]
+  have hsq : (0 : R) ≤ (1 - s ^ 2) ^ 2 := by
+    have heq : (1 - s ^ 2) * (1 - s ^ 2) = (1 - s ^ 2) ^ 2 := by grind
+    rw [← heq]; exact sq_nonneg (1 - s ^ 2)
+  exact OCR.mul_nonneg hs0 hsq
+
+/-- Cubic small-mode high-pass suppression: `F0_v3(s) ≤ 2 s^3` for all `s ≥ 0`
+    (yielding `≤ 2.5e-4` at `s = 0.05`, a `200x` sharper noise cut than v2's linear floor `s`). -/
+theorem v3_highpass_cubic_bound {s : R} (hs0 : (0 : R) ≤ s) :
+    f0V3 s ≤ 2 * s ^ 3 := by
+  unfold f0V3
+  apply le_of_sub_nonneg
+  have hdiff : 2 * s ^ 3 - (2 * s ^ 3 - s ^ 5) = (s ^ 2 * s ^ 2) * s := by grind
+  rw [hdiff]
+  exact OCR.mul_nonneg (sq_nonneg (s ^ 2)) hs0
+
+/-- Monotonicity of `F0_v3(s) = 2 s^3 - s^5` on `[0, 1]` via exact finite-difference
+    sum-of-nonnegative-products decomposition (zero calculus required). -/
+theorem v3_f0_monotone_unit {x y : R}
+    (hx0 : (0 : R) ≤ x) (hx1 : x ≤ 1)
+    (hy0 : (0 : R) ≤ y) (hy1 : y ≤ 1) (hxy : x ≤ y) :
+    f0V3 x ≤ f0V3 y := by
+  unfold f0V3
+  apply le_of_sub_nonneg
+  have hdecomp :
+      (2 * y ^ 3 - y ^ 5) - (2 * x ^ 3 - x ^ 5)
+        = (y - x) * (y ^ 2 * (1 - y ^ 2) + y ^ 2 * (1 - x * y)
+          + x ^ 2 * (1 - x ^ 2) + x ^ 2 * (1 - x * y)
+          + (x * y) * (1 - x * y) + x * y) := by
+    grind
+  rw [hdecomp]
+  have hx2_nn : (0 : R) ≤ x ^ 2 := by
+    have h : x * x = x ^ 2 := by grind
+    rw [← h]; exact sq_nonneg x
+  have hy2_nn : (0 : R) ≤ y ^ 2 := by
+    have h : y * y = y ^ 2 := by grind
+    rw [← h]; exact sq_nonneg y
+  have hx2_le : x ^ 2 ≤ 1 := by
+    have h : x * x = x ^ 2 := by grind
+    rw [← h]; exact OCR.le_trans (mul_le_of_le_one hx0 hx1) hx1
+  have hy2_le : y ^ 2 ≤ 1 := by
+    have h : y * y = y ^ 2 := by grind
+    rw [← h]; exact OCR.le_trans (mul_le_of_le_one hy0 hy1) hy1
+  have hxy_nn : (0 : R) ≤ x * y := OCR.mul_nonneg hx0 hy0
+  have hxy_le : x * y ≤ 1 := OCR.le_trans (mul_le_of_le_one hx0 hy1) hx1
+  have t1 := OCR.mul_nonneg hy2_nn (sub_nonneg_of_le hy2_le)
+  have t2 := OCR.mul_nonneg hy2_nn (sub_nonneg_of_le hxy_le)
+  have t3 := OCR.mul_nonneg hx2_nn (sub_nonneg_of_le hx2_le)
+  have t4 := OCR.mul_nonneg hx2_nn (sub_nonneg_of_le hxy_le)
+  have t5 := OCR.mul_nonneg hxy_nn (sub_nonneg_of_le hxy_le)
+  have hsum := add_nonneg (add_nonneg (add_nonneg (add_nonneg (add_nonneg t1 t2) t3) t4) t5) hxy_nn
+  exact OCR.mul_nonneg (sub_nonneg_of_le hxy) hsum
+
+section V3OrderedFieldIteration
+
+variable {F : Type} [OF : OrderedField F]
+
+/-- Formally proved v3 15-matmul 5-step chain directly from `0 ≤ s ≤ 1`:
+    `0 ≤ 2s^3 - s^5 ≤ s ≤ pOpt^[5](s) ≤ 1`. -/
+theorem v3_iter5_chain_ordered {s : F} (hs0 : (0 : F) ≤ s) (hs1 : s ≤ 1) :
+    (0 : F) ≤ f0V3 s ∧ f0V3 s ≤ s ∧ s ≤ iterN pOpt 5 s ∧ iterN pOpt 5 s ≤ 1 := by
+  have h5 := iter_chain_ordered (f := pOpt)
+    (fun h => pOpt_ge_id_field h) (fun h0 h1 => pOpt_le_one_field h0 h1) 5 hs0 hs1
+  exact ⟨v3_f0_nonneg hs0 hs1, v3_f0_le_id hs0, h5.2.1, h5.2.2⟩
+
+/-- End-to-end unconditional spectral safety of WaveMuon v3's 15-matmul cubic-quintic basis:
+    for all `s ∈ [0, 1]` and `g ∈ [0, 1]^3`,
+    `0 ≤ (g0 - g1) * F0_v3(s) + (g1 - g2) * s + g2 * pOpt^[5](s) ≤ 1`. -/
+theorem v3_iter5_gated_bounds {g0 g1 g2 s : F}
+    (hg00 : (0 : F) ≤ g0) (hg01 : g0 ≤ 1)
+    (hg10 : (0 : F) ≤ g1) (hg11 : g1 ≤ 1)
+    (hg20 : (0 : F) ≤ g2) (hg21 : g2 ≤ 1)
+    (hs0 : (0 : F) ≤ s) (hs1 : s ≤ 1) :
+    (0 : F) ≤ (g0 - g1) * f0V3 s + (g1 - g2) * s + g2 * iterN pOpt 5 s
+    ∧ (g0 - g1) * f0V3 s + (g1 - g2) * s + g2 * iterN pOpt 5 s ≤ 1 := by
+  have hc := v3_iter5_chain_ordered hs0 hs1
+  exact v2_gated_filter_bounds hg00 hg01 hg10 hg11 hg20 hg21 hc.1 hc.2.1 hc.2.2.1 hc.2.2.2
+
+end V3OrderedFieldIteration
+
+end V3CubicQuinticFiltration
+
+-- =============================================================================
+-- THEOREM K (v3): Noise-Floor Thresholded Positive-Part James-Stein Gate
+-- =============================================================================
+section V3ThresholdedJamesSteinGate
+
+variable {R : Type} [OCR : OrderedCommRing R]
+
+open Classical
+
+/-- Exact noise-floor deactivation: whenever `z^2 ≤ τ`, `(z^2 - τ)_+ = 0` identically. -/
+theorem v3_js_gate_zero_below_tau {z2 τ : R} (hlo : z2 ≤ τ) :
+    clampNonneg (z2 - τ) = 0 := by
+  unfold clampNonneg
+  split
+  · rename_i hpos
+    have hle0 : z2 - τ ≤ 0 := by
+      apply le_of_sub_nonneg
+      have h : (0 : R) - (z2 - τ) = τ - z2 := by grind
+      rw [h]; exact sub_nonneg_of_le hlo
+    exact OCR.le_antisymm hle0 hpos
+  · rfl
+
+/-- Helper: `0 ≤ clampNonneg x` for all `x`. -/
+theorem clampNonneg_nonneg (x : R) : (0 : R) ≤ clampNonneg x := by
+  unfold clampNonneg
+  split
+  · assumption
+  · exact OCR.le_refl 0
+
+/-- Helper: `clampNonneg` is monotone (`a ≤ b → clampNonneg a ≤ clampNonneg b`). -/
+theorem clampNonneg_mono {a b : R} (hab : a ≤ b) :
+    clampNonneg a ≤ clampNonneg b := by
+  unfold clampNonneg
+  split
+  · rename_i ha
+    split
+    · exact hab
+    · rename_i hnb
+      exact absurd (OCR.le_trans ha hab) hnb
+  · split
+    · assumption
+    · exact OCR.le_refl 0
+
+/-- Denominator-cleared `[0, 1]` bounds for `g_v3(z^2) = (z^2 - τ)_+ / ((z^2 - τ)_+ + c0)`. -/
+theorem v3_js_gate_bounds {z2 τ c0 : R} (hc0 : (0 : R) ≤ c0) :
+    (0 : R) ≤ clampNonneg (z2 - τ)
+    ∧ clampNonneg (z2 - τ) ≤ clampNonneg (z2 - τ) + c0 := by
+  refine ⟨clampNonneg_nonneg (z2 - τ), ?_⟩
+  have h := OCR.add_le_add_left (clampNonneg (z2 - τ)) hc0
+  have h0 : clampNonneg (z2 - τ) + 0 = clampNonneg (z2 - τ) := by grind
+  rw [h0] at h
+  exact h
+
+/-- Cross-multiplied monotonicity of the thresholded James-Stein gate in `z^2`. -/
+theorem v3_js_gate_monotone {a b τ c0 : R} (hc0 : (0 : R) ≤ c0) (hab : a ≤ b) :
+    clampNonneg (a - τ) * (clampNonneg (b - τ) + c0)
+      ≤ clampNonneg (b - τ) * (clampNonneg (a - τ) + c0) := by
+  have hsub : a - τ ≤ b - τ := by
+    apply le_of_sub_nonneg
+    have h : (b - τ) - (a - τ) = b - a := by grind
+    rw [h]; exact sub_nonneg_of_le hab
+  have hcm := clampNonneg_mono hsub
+  apply le_of_sub_nonneg
+  have heq :
+      clampNonneg (b - τ) * (clampNonneg (a - τ) + c0)
+        - clampNonneg (a - τ) * (clampNonneg (b - τ) + c0)
+        = c0 * (clampNonneg (b - τ) - clampNonneg (a - τ)) := by
+    grind
+  rw [heq]
+  exact OCR.mul_nonneg hc0 (sub_nonneg_of_le hcm)
+
+/-- Strict noise-rejection dominance over v2 Wiener gate: for all `z2 ≥ 0, τ ≥ 0, c0 ≥ 0`,
+    `(z2 - τ)_+ / ((z2 - τ)_+ + c0) ≤ z2 / (z2 + c0)` (cross-multiplied). -/
+theorem v3_js_gate_le_wiener {z2 τ c0 : R}
+    (hz2 : (0 : R) ≤ z2) (hτ : (0 : R) ≤ τ) (hc0 : (0 : R) ≤ c0) :
+    clampNonneg (z2 - τ) * (z2 + c0) ≤ z2 * (clampNonneg (z2 - τ) + c0) := by
+  have hle : clampNonneg (z2 - τ) ≤ z2 := by
+    unfold clampNonneg
+    split
+    · apply le_of_sub_nonneg
+      have h : z2 - (z2 - τ) = τ := by grind
+      rw [h]; exact hτ
+    · exact hz2
+  apply le_of_sub_nonneg
+  have heq : z2 * (clampNonneg (z2 - τ) + c0) - clampNonneg (z2 - τ) * (z2 + c0)
+      = c0 * (z2 - clampNonneg (z2 - τ)) := by
+    grind
+  rw [heq]
+  exact OCR.mul_nonneg hc0 (sub_nonneg_of_le hle)
+
+end V3ThresholdedJamesSteinGate
+
+-- =============================================================================
+-- THEOREM L (v3): Hierarchical Empirical-Bayes Pooling & Variance Reduction
+-- =============================================================================
+section V3HierarchicalEmpiricalBayes
+
+variable {R : Type} [OCR : OrderedCommRing R]
+
+/-- Convex-combination range preservation for Hierarchical EB mean shrinkage
+    `μ_shrunk = θ * μ_h + (1 - θ) * μ_pool` (`θ ∈ [0, 1]`). -/
+theorem eb_shrink_convex_bounds {θ μ_h μ_pool lo hi : R}
+    (hθ0 : (0 : R) ≤ θ) (hθ1 : θ ≤ 1)
+    (h1 : lo ≤ μ_h) (h2 : μ_h ≤ hi)
+    (h3 : lo ≤ μ_pool) (h4 : μ_pool ≤ hi) :
+    lo ≤ θ * μ_h + (1 - θ) * μ_pool
+    ∧ θ * μ_h + (1 - θ) * μ_pool ≤ hi := by
+  have h1m := sub_nonneg_of_le hθ1
+  constructor
+  · apply le_of_sub_nonneg
+    have heq : (θ * μ_h + (1 - θ) * μ_pool) - lo
+        = θ * (μ_h - lo) + (1 - θ) * (μ_pool - lo) := by grind
+    rw [heq]
+    exact add_nonneg (OCR.mul_nonneg hθ0 (sub_nonneg_of_le h1))
+      (OCR.mul_nonneg h1m (sub_nonneg_of_le h3))
+  · apply le_of_sub_nonneg
+    have heq : hi - (θ * μ_h + (1 - θ) * μ_pool)
+        = θ * (hi - μ_h) + (1 - θ) * (hi - μ_pool) := by grind
+    rw [heq]
+    exact add_nonneg (OCR.mul_nonneg hθ0 (sub_nonneg_of_le h2))
+      (OCR.mul_nonneg h1m (sub_nonneg_of_le h4))
+
+/-- Non-negativity of the shrunk Empirical-Bayes variance
+    `v_shrunk = θ^2 * v_h + (1 - θ)^2 * v_pool`. -/
+theorem eb_shrunk_var_nonneg {θ v_h v_pool : R}
+    (hv1 : (0 : R) ≤ v_h) (hv2 : (0 : R) ≤ v_pool) :
+    (0 : R) ≤ θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool := by
+  have h1 : (0 : R) ≤ θ ^ 2 := by
+    have h : θ * θ = θ ^ 2 := by grind
+    rw [← h]; exact sq_nonneg θ
+  have h2 : (0 : R) ≤ (1 - θ) ^ 2 := by
+    have h : (1 - θ) * (1 - θ) = (1 - θ) ^ 2 := by grind
+    rw [← h]; exact sq_nonneg (1 - θ)
+  exact add_nonneg (OCR.mul_nonneg h1 hv1) (OCR.mul_nonneg h2 hv2)
+
+/-- Quantitative variance-reduction guarantee of Hierarchical Empirical-Bayes pooling:
+    whenever `v_pool ≤ v_h`, for EVERY `θ`, the shrunk variance satisfies
+      `θ^2 v_h + (1 - θ)^2 v_pool + 2 θ (1 - θ) v_h ≤ v_h`
+    (i.e. strict quadratic reduction by at least `2 θ (1 - θ) v_h` for `θ ∈ (0, 1)` plus `(1 - θ)^2 (v_h - v_pool)`). -/
+theorem eb_shrunk_var_reduction (θ : R) {v_h v_pool : R}
+    (hle : v_pool ≤ v_h) :
+    θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool + 2 * θ * (1 - θ) * v_h ≤ v_h := by
+  apply le_of_sub_nonneg
+  have heq : v_h - (θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool + 2 * θ * (1 - θ) * v_h)
+      = ((1 - θ) * (1 - θ)) * (v_h - v_pool) := by grind
+  rw [heq]
+  exact OCR.mul_nonneg (sq_nonneg (1 - θ)) (sub_nonneg_of_le hle)
+
+/-- Corollary: `v_shrunk ≤ v_h` whenever `0 ≤ v_h`, `v_pool ≤ v_h`, and `θ ∈ [0, 1]`. -/
+theorem eb_shrunk_var_le_unit {θ v_h v_pool : R}
+    (hθ0 : (0 : R) ≤ θ) (hθ1 : θ ≤ 1) (hv : (0 : R) ≤ v_h) (hle : v_pool ≤ v_h) :
+    θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool ≤ v_h := by
+  have hred := eb_shrunk_var_reduction θ hle
+  have hmid : (0 : R) ≤ 2 * θ * (1 - θ) * v_h :=
+    OCR.mul_nonneg (OCR.mul_nonneg (OCR.mul_nonneg nonneg_two hθ0) (sub_nonneg_of_le hθ1)) hv
+  have hle_sum : θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool
+      ≤ θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool + 2 * θ * (1 - θ) * v_h := by
+    have h := OCR.add_le_add_left (θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool) hmid
+    have h0 : (θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool) + 0
+        = θ ^ 2 * v_h + (1 - θ) ^ 2 * v_pool := by grind
+    rw [h0] at h; exact h
+  exact OCR.le_trans hle_sum hred
+
+end V3HierarchicalEmpiricalBayes
+
+-- =============================================================================
+-- AXIOM AUDIT: Verify zero custom axioms across all 12 theorem families
 -- =============================================================================
 #print axioms pOpt4_monotone_global
 #print axioms p_opt_unique_extremal
@@ -1011,5 +1328,9 @@ end V2EnergyRedistribution
 #print axioms detrend_pre_update_800x
 #print axioms block_sketch_partition_exact
 #print axioms redist_spectral_safety
+#print axioms v3_f0_monotone_unit
+#print axioms v3_iter5_gated_bounds
+#print axioms v3_js_gate_le_wiener
+#print axioms eb_shrunk_var_reduction
 
 end WaveMuon

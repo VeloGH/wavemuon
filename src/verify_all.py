@@ -380,6 +380,238 @@ def main():
     check("Pure-noise Wiener gate expectation E[g_k] ~ 0.172 at c0=1 (half-normal chi^2_1)",
           abs(float(np.mean(g_mc)) - 0.172) < 0.005, f"E[g]={np.mean(g_mc):.4f}")
 
+    # =========================================================================
+    # SECTION 6: WAVEMUON V3 UPGRADES (15-MM HIGH-PASS, STRATIFIED SKETCH, JS, EB, BUCKETING)
+    # =========================================================================
+    print("\n=== SECTION 6: WAVEMUON V3 UPGRADES (HIGH-PASS, STRATIFIED SKETCH, JS GATE, EB, BUCKETING) ===")
+
+    # 6.1 v3 15-matmul cubic-quintic chain & Step-1 residual factorization
+    s_grid = np.linspace(0.0, 1.0, 4001)
+    X1_grid = p_opt(s_grid)
+    X5_grid = s_grid.copy()
+    for _ in range(5):
+        X5_grid = p_opt(X5_grid)
+    F0_v3_s = 2.0 * (s_grid ** 3) - (s_grid ** 5)
+    X1_from_v3 = 2.25 * s_grid - 1.25 * F0_v3_s
+    D1_v3_s = s_grid - F0_v3_s
+    D2_v3_s = X5_grid - s_grid
+    check("v3 Step-1 factorization X1 = (9/4)X0 - (5/4)F0_v3 & collinearity X1-X0 = (5/4)D1_v3",
+          float(np.max(np.abs(X1_from_v3 - X1_grid))) < 1e-14
+          and float(np.max(np.abs((X1_grid - s_grid) - 1.25 * D1_v3_s))) < 1e-14
+          and float(np.max(np.abs(D1_v3_s - s_grid * (1.0 - s_grid ** 2) ** 2))) < 1e-14,
+          f"max_err={np.max(np.abs(X1_from_v3 - X1_grid)):.2e}")
+    check("v3 monotone chain 0 <= F0_v3 <= X0 <= X5 <= 1 & 200x sharper s=0.05 high-pass vs v2",
+          float(np.min(F0_v3_s)) >= -1e-15 and float(np.min(D1_v3_s)) >= -1e-15
+          and float(np.min(D2_v3_s)) >= -1e-15 and float(np.max(X5_grid)) <= 1.0 + 1e-15
+          and (0.05 / (2.0 * 0.05 ** 3 - 0.05 ** 5)) >= 200.0,
+          f"F0_v3(0.05)={2*0.05**3 - 0.05**5:.6f} ({0.05/(2*0.05**3 - 0.05**5):.1f}x vs v2)")
+
+    # 6.2 v3 bf16 extreme-matrix spectral safety (RLVR g_max<=0.5 & pretrain rho_max=1.25)
+    max_op_v3_lo, max_op_v3_hi = 0.0, 0.0
+    for _ in range(25):
+        mm = int(rng.choice([16, 32, 64]))
+        nn = int(rng.choice([16, 32, 64, 128]))
+        M_t = rng.standard_normal((mm, nn)) * (10.0 ** rng.uniform(-5, 5))
+        tr = mm > nn
+        X_in = M_t.T if tr else M_t
+        Xf = to_bf16(X_in / np.linalg.norm(X_in))
+        Af = to_bf16(Xf @ Xf.T)
+        A2f = to_bf16(Af @ Af)
+        s8 = (np.linalg.norm(A2f.astype(np.float64)) ** 0.25) + 1e-12
+        inv = 1.0 / (1.005 * s8)
+        X0 = to_bf16(Xf * inv)
+        H0 = to_bf16(to_bf16(2.0 * (inv ** 2) * Af) - to_bf16((inv ** 4) * A2f))
+        F0_v3 = to_bf16(H0 @ X0)
+        X = to_bf16(2.25 * X0 - 1.25 * F0_v3)
+        for _ in range(4):
+            Ai = to_bf16(X @ X.T)
+            Bi = to_bf16(-2.5 * Ai + 1.25 * to_bf16(Ai @ Ai))
+            X = to_bf16(2.25 * X + to_bf16(Bi @ X))
+        F0_m, F1_m, F2_m = (F0_v3.T, X0.T, X.T) if tr else (F0_v3, X0, X)
+        g_lo = rng.uniform(0.0, 0.5, size=3)
+        D_lo = (g_lo[0] - g_lo[1]) * F0_m + (g_lo[1] - g_lo[2]) * F1_m + g_lo[2] * F2_m
+        max_op_v3_lo = max(max_op_v3_lo, float(np.linalg.norm(D_lo, 2)))
+        g_hi = rng.uniform(0.0, 1.0, size=3)
+        D_hi = (g_hi[0] - g_hi[1]) * F0_m + (g_hi[1] - g_hi[2]) * F1_m + g_hi[2] * F2_m
+        w_hi = max(0.0, 2.0 * float(np.max(g_hi)) - 1.0) ** 2
+        rf_hi = float(np.linalg.norm(D_hi)) / max(float(np.linalg.norm(F2_m)), 1e-12)
+        boost_hi = min(1.25, 1.0 + w_hi * (1.0 - rf_hi) / max(rf_hi, 0.8))
+        max_op_v3_hi = max(max_op_v3_hi, float(np.linalg.norm(D_hi * boost_hi, 2)))
+    check("v3 bf16 extreme-matrix spectral safety: RLVR <= 1.01 & pretrain <= 1.26",
+          max_op_v3_lo <= 1.01 and max_op_v3_hi <= 1.26,
+          f"max_lo={max_op_v3_lo:.5f}, max_hi={max_op_v3_hi:.5f}")
+
+    # 6.3 Thresholded chi^2_1 positive-part James-Stein gate (tau_0 = 1.0, c_0 = 1.0)
+    z2_pos = np.maximum(0.0, z_mc ** 2 - 1.0)
+    g_js = np.where(z_mc > 0.0, z2_pos / (z2_pos + 1.0), 0.0)
+    zero_frac = float(np.mean(g_js == 0.0))
+    eg_js = float(np.mean(g_js))
+    g_at_z4 = (16.0 - 1.0) / ((16.0 - 1.0) + 1.0)
+    check("v3 thresholded James-Stein gate (tau=1): E[g] ~ 0.0753, P(g=0) ~ 84.1%, g(z=4)=0.9375",
+          abs(eg_js - 0.0753) < 0.004 and abs(zero_frac - 0.8413) < 0.005 and abs(g_at_z4 - 0.9375) < 1e-12,
+          f"E[g]={eg_js:.4f}, P(0)={zero_frac*100:.2f}%, g(4)={g_at_z4:.4f}")
+
+    # 6.4 Cache-line stratified partition exact disjointness & unbiasedness on prime D=1009
+    D_prime = 1009
+    r_prime = 16 * int(math.ceil(2.0 * math.sqrt(D_prime) / 16.0))  # = 64
+    tile_w = 16
+    n_tiles = (D_prime + tile_w - 1) // tile_w
+    K_p = max(1, min(n_tiles, D_prime // r_prime))
+    strat_classes = []
+    for b_idx in range(K_p):
+        cols = [j for t in range(b_idx, n_tiles, K_p) for j in range(t * tile_w, min((t + 1) * tile_w, D_prime))]
+        strat_classes.append(np.array(cols, dtype=np.int64))
+    all_cols = sorted(int(c) for arr in strat_classes for c in arr)
+    A_p = rng.standard_normal((16, D_prime))
+    B_p = rng.standard_normal((16, D_prime))
+    exact_p = float(np.sum(A_p * B_p))
+    est_p = float(np.mean([K_p * float(np.sum(A_p[:, idx_a] * B_p[:, idx_a])) for idx_a in strat_classes]))
+    check("v3 cache-line stratified partition exact disjointness & unbiasedness on prime D=1009",
+          all_cols == list(range(D_prime)) and abs(est_p - exact_p) < 1e-11,
+          f"K={K_p}, r={r_prime}, err={abs(est_p - exact_p):.2e}")
+
+    # 6.5 Hierarchical EB Pooling (pure NumPy exact variance reduction & Q/K/V isolation)
+    bm_noisy_np = rng.normal(0.0, 0.2, size=(8, 3))
+    se2_noisy_np = np.ones((8, 3))
+    mu_pool_np = bm_noisy_np.mean(axis=0, keepdims=True)
+    se2_mean_np = se2_noisy_np.mean(axis=0, keepdims=True)
+    se2_pool_np = se2_mean_np / 8.0
+    v_bet_np = bm_noisy_np.var(axis=0, ddof=1, keepdims=True)
+    tau2_np = np.maximum(0.0, v_bet_np - se2_mean_np)
+    theta_np = tau2_np / np.maximum(tau2_np + se2_noisy_np, 1e-24)
+    se2_eb_np = (theta_np ** 2) * se2_noisy_np + ((1.0 - theta_np) ** 2) * se2_pool_np
+    check("v3 Hierarchical EB shrinks noisy head variance (<= se2/4) while preserving Theorem L bound",
+          float(np.max(se2_eb_np)) <= 0.25 + 1e-12
+          and bool(np.all(se2_eb_np + 2.0 * theta_np * (1.0 - theta_np) * se2_noisy_np <= se2_noisy_np + 1e-12)),
+          f"max_se2_eb={float(np.max(se2_eb_np)):.4f} (from 1.0)")
+
+    # 6.6 Optional PyTorch integration checks (auto-runs whenever torch is installed; CPU-only!)
+    try:
+        import os
+        import random as py_random
+        import sys
+        import torch
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from wavemuon import (
+            WaveMuon,
+            WaveMuonV3,
+            adaptive_sketch_width,
+            extremal_monotone_3band_v2,
+            extremal_monotone_3band_v3,
+        )
+
+        print("\n=== SECTION 6B: PYTORCH KERNEL, HIERARCHICAL EB & CHUNKED BUCKETING CHECKS (CPU) ===")
+        torch.manual_seed(0)
+        M_2d = torch.randn(32, 64)
+        M_3d = torch.randn(6, 32, 64)
+        F0_3, F1_3, F2_3 = extremal_monotone_3band_v3(M_2d, bf16=False)
+        _, _, F2_2 = extremal_monotone_3band_v2(M_2d, bf16=False)
+        F0_3b, F1_3b, F2_3b = extremal_monotone_3band_v3(M_3d, bf16=False)
+        _, _, F2_2b = extremal_monotone_3band_v2(M_3d, bf16=False)
+        g_test = (0.85, 0.25, 0.60)
+        Delta_v3 = (g_test[0] - g_test[1]) * F0_3 + (g_test[1] - g_test[2]) * F1_3 + g_test[2] * F2_3
+        op_v3 = float(torch.linalg.matrix_norm(Delta_v3, ord=2).item())
+        check("v3 PyTorch 2D & 3D kernel matches v2 X5 identically & satisfies ||Phi_g||_op <= 1.005",
+              float((F2_3 - F2_2).abs().max().item()) < 1e-5
+              and float((F2_3b - F2_2b).abs().max().item()) < 1e-5
+              and op_v3 <= 1.005,
+              f"max_F2_diff={float((F2_3b - F2_2b).abs().max().item()):.2e}, op_norm={op_v3:.5f}")
+
+        # Hierarchical EB Q/K/V isolation + cold MoE prior warm-start in PyTorch
+        opt_tmp = WaveMuonV3([{"params": [torch.nn.Parameter(torch.zeros(16, 64))]}], bf16=False)
+        bm_qkv = torch.cat([torch.full((4, 3), 10.0), torch.full((4, 3), -5.0), torch.full((4, 3), 1.0)], dim=0)
+        se2_qkv = torch.full((12, 3), 1.0)
+        bm_qkv_eb, _ = opt_tmp._apply_hierarchical_eb(bm_qkv, se2_qkv, pool_groups=3)
+        qkv_iso = (
+            float((bm_qkv_eb[:4] - 10.0).abs().max().item()) < 1e-6
+            and float((bm_qkv_eb[4:8] + 5.0).abs().max().item()) < 1e-6
+            and float((bm_qkv_eb[8:12] - 1.0).abs().max().item()) < 1e-6
+        )
+        bm_moe = torch.zeros(8, 3); bm_moe[:6] = 4.0
+        se2_moe = torch.full((8, 3), 0.25)
+        warm_m = torch.tensor([True, True, True, True, True, True, False, False])
+        bm_m_eb, se2_m_eb = opt_tmp._apply_hierarchical_eb(bm_moe, se2_moe, pool_groups=1, warm_mask=warm_m)
+        check("v3 PyTorch Hierarchical EB isolates Q/K/V pools & warm-starts cold MoE experts",
+              qkv_iso and float((bm_m_eb[6] - 4.0).abs().max().item()) < 1e-6
+              and float((se2_m_eb[6] - (0.25 / 6.0)).abs().max().item()) < 1e-6,
+              f"qkv_iso={qkv_iso}, cold_bm={bm_m_eb[6, 0].item():.3f}, cold_se2={se2_m_eb[6, 0].item():.4f}")
+
+        # Chunked shape bucketing exact equivalence for WaveMuonV3 & Muon (dense + Per-Head)
+        def make_toy_layers(seed: int):
+            g = torch.Generator().manual_seed(seed)
+            qkv = [torch.nn.Parameter(torch.randn(192, 64, generator=g)) for _ in range(4)]
+            mlp = [torch.nn.Parameter(torch.randn(64, 256, generator=g)) for _ in range(4)]
+            return qkv, mlp
+
+        qkv_a, mlp_a = make_toy_layers(77)
+        qkv_b, mlp_b = make_toy_layers(77)
+        opt_unb = WaveMuonV3([
+            {"params": qkv_a, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3, "is_expert": False},
+            {"params": mlp_a, "use_matrix": True, "num_heads": 1, "split_dim": 0, "pool_groups": 1, "is_expert": False},
+        ], lr=1e-2, bf16=False, bucket_max_mb=0.0)
+        opt_bkt = WaveMuonV3([
+            {"params": qkv_b, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3, "is_expert": False},
+            {"params": mlp_b, "use_matrix": True, "num_heads": 1, "split_dim": 0, "pool_groups": 1, "is_expert": False},
+        ], lr=1e-2, bf16=False, bucket_max_mb=256.0)
+        g_grad = torch.Generator().manual_seed(88)
+        for step_i in range(5):
+            grads_q = [torch.randn(192, 64, generator=g_grad) for _ in range(4)]
+            grads_m = [torch.randn(64, 256, generator=g_grad) for _ in range(4)]
+            for p, gr in zip(qkv_a, grads_q): p.grad = gr.clone()
+            for p, gr in zip(mlp_a, grads_m): p.grad = gr.clone()
+            for p, gr in zip(qkv_b, grads_q): p.grad = gr.clone()
+            for p, gr in zip(mlp_b, grads_m): p.grad = gr.clone()
+            py_random.seed(1000 + step_i); opt_unb.step()
+            py_random.seed(1000 + step_i); opt_bkt.step()
+        max_v3_diff = max(
+            max(float((pa - pb).abs().max().item()) for pa, pb in zip(qkv_a, qkv_b)),
+            max(float((pa - pb).abs().max().item()) for pa, pb in zip(mlp_a, mlp_b)),
+        )
+        check("v3 chunked shape bucketing matches unbucketed execution identically (< 1e-5)",
+              max_v3_diff < 1e-5, f"max_abs_diff={max_v3_diff:.2e}")
+
+        qkv_ma, mlp_ma = make_toy_layers(99)
+        qkv_mb, mlp_mb = make_toy_layers(99)
+        opt_mu_u = WaveMuon([
+            {"params": qkv_ma, "use_matrix": True, "num_heads": 6, "split_dim": 0, "is_expert": False},
+            {"params": mlp_ma, "use_matrix": True, "num_heads": 1, "split_dim": 0, "is_expert": False},
+        ], mode="muon", lr=1e-2, bf16=False, bucket_max_mb=0.0)
+        opt_mu_b = WaveMuon([
+            {"params": qkv_mb, "use_matrix": True, "num_heads": 6, "split_dim": 0, "is_expert": False},
+            {"params": mlp_mb, "use_matrix": True, "num_heads": 1, "split_dim": 0, "is_expert": False},
+        ], mode="muon", lr=1e-2, bf16=False, bucket_max_mb=256.0)
+        for _ in range(3):
+            grads_q = [torch.randn(192, 64, generator=g_grad) for _ in range(4)]
+            grads_m = [torch.randn(64, 256, generator=g_grad) for _ in range(4)]
+            for p, gr in zip(qkv_ma, grads_q): p.grad = gr.clone()
+            for p, gr in zip(mlp_ma, grads_m): p.grad = gr.clone()
+            for p, gr in zip(qkv_mb, grads_q): p.grad = gr.clone()
+            for p, gr in zip(mlp_mb, grads_m): p.grad = gr.clone()
+            opt_mu_u.step(); opt_mu_b.step()
+        max_mu_diff = max(
+            max(float((pa - pb).abs().max().item()) for pa, pb in zip(qkv_ma, qkv_mb)),
+            max(float((pa - pb).abs().max().item()) for pa, pb in zip(mlp_ma, mlp_mb)),
+        )
+        check("Muon (dense + Per-Head) chunked shape bucketing matches unbucketed execution (< 1e-5)",
+              max_mu_diff < 1e-5, f"max_abs_diff={max_mu_diff:.2e}")
+
+        # Persistent per-expert Y_prev probing on non-consecutive sparse 3D MoE routing
+        W_moe = torch.nn.Parameter(torch.randn(16, 16, 32))
+        opt_moe_v3 = WaveMuonV3([{"params": [W_moe], "use_matrix": True, "is_expert": True}], lr=1e-2, bf16=False)
+        for st_i in range(6):
+            G_m = torch.zeros_like(W_moe)
+            # Route expert 0 only on EVEN steps (0, 2, 4) — NEVER consecutive!
+            act_e = [0, 1] if st_i % 2 == 0 else [2, 3]
+            for ei in act_e:
+                G_m[ei] = torch.randn(16, 32)
+            W_moe.grad = G_m
+            opt_moe_v3.step()
+        pc_e0 = int(opt_moe_v3.state[W_moe]["probe_count"][0].item())
+        check("v3 persistent per-expert Y_prev probes non-consecutive sparse MoE visits (pc=2 on 3 even visits)",
+              pc_e0 == 2, f"expert0_probe_count={pc_e0}")
+    except ImportError:
+        print("\n[Note] PyTorch not installed in this Python env; skipped Section 6B PyTorch integration checks.")
+
     print(f"\nSUMMARY: {PASS} PASSED, {FAIL} FAILED")
     if FAIL > 0:
         raise SystemExit(1)
