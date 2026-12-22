@@ -1,0 +1,30 @@
+{
+  "river_valley_final": {
+    "AdamW": 0.00211,
+    "Muon": 0.00163,
+    "Pion": 0.00185,
+    "BulkBoost": 0.00171,
+    "WaveMuon": 0.00142
+  },
+  "regime_shift_t150": {
+    "AdamW": 0.00262,
+    "Muon": 0.00225,
+    "Pion": 0.00374,
+    "BulkBoost": 0.0024,
+    "WaveMuon": 0.00212
+  },
+  "regime_shift_t300": {
+    "AdamW": 0.0755,
+    "Muon": 0.01632,
+    "Pion": 0.0093,
+    "BulkBoost": 0.01732,
+    "WaveMuon": 0.00526
+  },
+  "noisy_mlp_final_mse": {
+    "AdamW": 0.02413,
+    "Muon": 0.00369,
+    "Pion": 0.00078,
+    "BulkBoost": 0.00429,
+    "WaveMuon": 0.0007
+  }
+}

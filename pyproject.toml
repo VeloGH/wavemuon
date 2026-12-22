@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wavemuon"
+version = "2.0.0"
+description = "WaveMuon v2: Distribution-Free, Zero-Overhead Spectral Wavelet Gating Unifying Matrix Optimization Across Pretraining, RLVR, Multi-Head Attention, and MoE"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [
+    { name = "VeloGH" }
+]
+keywords = [
+    "optimization",
+    "muon",
+    "newton-schulz",
+    "spectral-gating",
+    "rlvr",
+    "grpo",
+    "moe",
+    "pytorch",
+]
+dependencies = [
+    "torch>=2.1.0",
+]
+
+[project.optional-dependencies]
+trl = [
+    "transformers>=4.45.0",
+    "trl>=0.15.0",
+    "datasets>=2.20.0",
+    "accelerate>=0.34.0",
+]
+dev = [
+    "numpy>=1.24.0",
+    "matplotlib>=3.7.0",
+]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["wavemuon"]

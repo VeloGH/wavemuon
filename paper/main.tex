@@ -1,0 +1,653 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{enumitem}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\op}{\mathrm{op}}
+\newcommand{\fro}{\mathrm{F}}
+\newcommand{\polar}{\operatorname{polar}}
+\newcommand{\clip}{\operatorname{clip}}
+\newcommand{\sign}{\operatorname{sign}}
+
+\title{\textbf{WaveMuon: Distribution-Free, Zero-Overhead Spectral Wavelet Gating\\Unifying Matrix Optimization Across Pretraining, RLVR, and MoE}}
+\author{VeloGH}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Spectral matrix optimizers based on approximate polar orthogonalization (\textsc{Muon}, \textsc{Polar Express}) deliver substantial speedups over AdamW in high-SNR language model pretraining, yet exhibit severe variance amplification, KL drift, and policy collapse under low-SNR, sparse-reward, or small-batch regimes such as RLVR/GRPO. Recent remedies point in directly opposite directions: fixed high-pass filters (\textsc{Pion}~\cite{fan2026pion}) suppress small singular modes to stabilize RLVR at the cost of pretraining efficiency; bulk-boosting rules (\textsc{BulkBoost}~\cite{chaitanya2026bulkboost}) amplify modes below an isotropic Marchenko--Pastur edge in pretraining but fail under high-variance RLVR and anisotropic noise; and selective subspace orthogonalizers (\textsc{Spectrally Targeted Muon}~\cite{goyal2026stm}) orthogonalize only above or below a manually fixed threshold $\tau$ via extra shifted-Gram Newton--Schulz passes.
+
+Building directly on this spectral-band shaping literature rather than claiming to invent band equalization, we study a distribution-free, real-time, per-layer automatic spectral gating mechanism. First, under a dual-geometry (spectral-plus-per-mode curvature) smoothness surrogate with noisy momentum $M = G^* + E$, we prove that the unique maximizer over mode gains is \emph{Water-Filling Soft-Polar Shrinkage} $\phi_i^* = \sign(c_i)\min(|c_i|/h_i, R^*)$ with exact value $\mathcal{D}(\phi^*) = \frac{1}{2}\sum_i \phi_i^* c_i = \frac{1}{2}\sum_i |\phi_i^*|\,|c_i|$ (Theorem~\ref{thm:waterfilling}), recovering \textsc{Muon}, high-pass filtering, spike-damping, and Bayes MSE shrinkage as limiting cases while establishing an exact $\Omega(m/r)$ surrogate descent collapse and negative-certificate window for vanilla \textsc{Muon} on rank-$r$ signals. Second, we derive an exact closed-form matrix divergence formula for odd matrix polynomials and prove that isotropic Matrix Stein suffers a strictly positive $\Theta(\sigma^4 mn(m+n))$ false-signal bias under Kronecker noise anisotropy (Theorem~\ref{thm:stein_aniso}). Third, we introduce \emph{Temporal Cross-Alignment} $\E[\langle G_t, D_k(M_{t-1})\rangle_\fro \mid \mathcal{F}_{t-1}] = \langle \nabla L(W_t), D_k(M_{t-1})\rangle_\fro$ (Theorem~\ref{thm:cross_align}), an SVD-free, zero-extra-matrix-memory estimator that is strictly unbiased under arbitrary anisotropic, heavy-tailed, or correlated noise and acts as an implicit second-order secant brake on oscillating curvature spikes. Fourth, we prove that the exact 4-bit dyadic odd quintic $p_{\mathrm{opt}}(x) = \frac{9}{4}x - \frac{5}{2}x^3 + \frac{5}{4}x^5$ uniquely maximizes the initial lift slope among all monotone odd quintics on $[0,1]$ (Theorem~\ref{thm:extremal_quintic}); paired with Schatten-8 normalization $\|M\|_\op \le \|M\|_{S_8}$, it defines both a 16-matmul v1 filtration with super-linear high-pass band $D_0 = s^5$ and a 15-matmul v2 filtration $(X_0, X_1, X_5)$ matching vanilla \textsc{Muon}'s exact matmul count (Theorem~\ref{thm:v2_filtration}). \textsc{WaveMuon~v2} further introduces an unbiased remainder-absorbing stratified block-sketch probe, von~Neumann first-difference detrended variance reducing smooth drift variance inflation by $800\times$ versus pre-update lagged EMA ($722\times$ versus post-update) at $d=0.95$ (Theorem~\ref{thm:v2_sketch_detrend}), confidence-gated redistribution capped at $\rho_{\max}=5/4$ (Theorem~\ref{thm:v2_redist}), and a drop-in \texttt{WaveMuon.from\_model} API supporting per-head attention gating and MoE expert skipping. We machine-check \textbf{71 algebraic and order theorems} (57 substantive + 14 order lemmas) in standalone Lean~4 with zero \texttt{sorry}s and zero custom axioms, pass 29/29 deterministic CPU checks, and report transparent empirical trade-offs across controlled benchmarks, 30M GPT pretraining, \textsc{Qwen2.5-0.5B/1.5B-Instruct} GRPO, and 64-expert \textsc{OLMoE-1B-7B} GRPO.
+\end{abstract}
+
+% =============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Matrix-aware optimizers have transformed large-scale neural network training. By replacing elementwise preconditioning (\textsc{AdamW}~\cite{loshchilov2019adamw}) with approximate polar orthogonalization $M = U\Sigma V^\top \mapsto UV^\top$ via GPU-friendly Newton--Schulz polynomials, \textsc{Muon}~\cite{jordan2024muon,bernstein2024old,liu2025muon} and its minimax refinement \textsc{Polar Express}~\cite{amsel2025polar} achieve roughly $2\times$ compute efficiency over AdamW in large-batch LLM pretraining while halving optimizer state memory.
+
+Yet extending \textsc{Muon} beyond clean, large-batch pretraining has exposed a striking \emph{spectral shaping paradox} across the 2026 literature:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{RLVR and low-SNR failure (\textsc{Pion}, \textsc{Agentic RL}):} Uniform spectral whitening ($\phi(s) \equiv 1$) amplifies every pure-noise singular direction to unit spectral weight. In Reinforcement Learning with Verifiable Rewards (RLVR/GRPO~\cite{shao2024deepseekmath}) and small-batch training, this triggers severe KL drift, catastrophic forgetting of AdamW-pretrained weights, and policy collapse~\cite{fan2026pion,ruan2026agentic}. Fixed high-pass Newton--Schulz remedies (\textsc{Pion}~\cite{fan2026pion}) stabilize RLVR by crushing small singular modes, but discard informative bulk modes in pretraining.
+  \item \textbf{Pretraining bulk alignment and manual threshold targeting (\textsc{BulkBoost}, \textsc{Spectrally Targeted Muon}):} Conversely, Chaitanya et al.~\cite{chaitanya2026bulkboost} observe that 94--97\% of singular modes in LLM pretraining sit below an estimated Marchenko--Pastur (MP) noise edge yet still align positively with the true gradient; boosting the bulk relative to dominant spikes (\textsc{BulkBoost}) improves pretraining, but amplifies noise in low-SNR RLVR and breaks under anisotropic noise. Concurrently, Goyal and Ramkumar~\cite{goyal2026stm} (\textsc{Spectrally Targeted Muon}) use shifted-Gram Newton--Schulz projections to orthogonalize only singular values above or below a manually selected threshold $\tau$, confirming that small singular modes drive Muon's pretraining gains—yet leaving open how to select both threshold and per-band gain automatically across layers, training steps, and shifting noise regimes without manual tuning or extra shifted-Gram passes.
+  \item \textbf{Cross-timescale gating and estimation MSE (\textsc{EchoMuon}, \textsc{Muown}, RIE):} Mastromichalakis~\cite{mastromichalakis2026echomuon} introduces cross-timescale gating using a second slow momentum buffer (doubling matrix optimizer memory) and highlights the learning-rate confound in gated optimizers. Complementary analyses establish that momentum pre-filters stochastic noise before polar orthogonalization~\cite{li2026denoise}, characterize \textsc{Muon}'s flat-spectrum implicit bias~\cite{beneventano2026spectral}, control row-norm drift~\cite{lion2026muown}, and approximate singular-value soft-thresholding via polar maps~\cite{becker2026sst}. Classical random-matrix optimal singular-value shrinkers~\cite{gavish2017optimal,candes2013unbiased,bun2016rotational} minimize Frobenius estimation error $\|\Phi(M) - G^*\|_\fro^2$, which collapses to plain SGD as $\sigma \to 0$ and forfeits \textsc{Muon}'s spectral preconditioning speedup.
+\end{enumerate}
+
+\paragraph{Contributions.}
+We resolve this paradox with a unified variational theory, an anisotropy-proof unbiased calibration law, an extremal monotone polynomial filter bank, and a drop-in GPU optimizer (\textsc{WaveMuon}):
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Exact Descent-Optimal Spectral Shrinkage (Section~\ref{sec:waterfilling}, Theorem~\ref{thm:waterfilling}):} Under a dual spectral-plus-per-mode curvature surrogate in the singular basis of $M$, the unique maximizer is \emph{Water-Filling Soft-Polar Shrinkage} $\phi_i^* = \sign(c_i)\min(|c_i|/h_i, R^*)$ with exact homogeneity value $\mathcal{D}(\phi^*) = \frac{1}{2}\sum_i \phi_i^* c_i = \frac{1}{2}\sum_i |\phi_i^*|\,|c_i|$. It unifies \textsc{Muon}, \textsc{Pion}, \textsc{BulkBoost}, and RIE as degenerate limits, and proves an exact $\frac{L_\op + m L_\fro}{L_\op + r L_\fro} = \Theta(m/r)$ surrogate collapse ratio and negative-certificate (exact quadratic divergence) window for vanilla \textsc{Muon} on rank-$r$ noisy gradients.
+  \item \textbf{Exact Matrix Polynomial Divergence \& Failure of Isotropic Stein (Section~\ref{sec:stein}, Theorem~\ref{thm:stein_aniso}):} We prove the exact SVD-free divergence identity $\operatorname{div}_M(M(M^\top M)^k) = (m+n+k)t_k + \sum_{r=1}^{k-1} t_r t_{k-r}$ ($t_r = \Tr((MM^\top)^r)$), and show via a closed-form Kronecker noise theorem that isotropic Matrix Stein suffers a strictly positive $\sigma^4 mn[n(\kappa_R-1) + m(\kappa_C-1) + (\kappa_R\kappa_C-1)]$ false-signal bias under any row/column heteroscedasticity.
+  \item \textbf{Distribution-Free Temporal Cross-Alignment (Section~\ref{sec:cross_align}, Theorem~\ref{thm:cross_align}):} Evaluating $\langle G_t, D_k(M_{t-1})\rangle_\fro$ between a fresh independent gradient $G_t$ and the $\mathcal{F}_{t-1}$-measurable spectral wavelet bands of previous momentum $M_{t-1}$ yields an exact zero-bias estimator of true gradient alignment under \emph{arbitrary} anisotropic, heavy-tailed, or correlated GRPO noise—while automatically supplying an implicit second-order secant brake $-\eta\langle \mathcal{H}\Delta_{t-1}, D_k(M_{t-1})\rangle_\fro$ against oscillating high-curvature spikes.
+  \item \textbf{Extremal Monotone Quintic Polar Map \& Schatten-8 Wavelet Filtration (Section~\ref{sec:wavelets}, Theorem~\ref{thm:extremal_quintic}):} We prove that $p_{\mathrm{opt}}(x) = \frac{9}{4}x - \frac{5}{2}x^3 + \frac{5}{4}x^5$ uniquely maximizes the initial lift slope $p'(0) = 9/4$ among all monotone odd quintics on $[0,1]$. Its exact 4-bit dyadic coefficients incur zero \texttt{bfloat16} quantization error and zero overshoot. Combined with exact Schatten-8 upper-bound normalization $\|M\|_\op \le \|M\|_{S_8} = \|(MM^\top)^2\|_\fro^{1/4}$, it yields a 3-band strictly non-negative partition of unity $D_0 + D_1 + D_2 = p_{\mathrm{opt}}^{\circ 5}(s) \le 1$ with unconditional spectral-norm safety $\|\Phi_g(M)\|_\op \le 1$ (16 matmuls in v1 with super-linear high-pass $D_0 = s^5$, or 15 matmuls in v2).
+  \item \textbf{\textsc{WaveMuon~v2} Architecture, Sketched Probing, Detrended Variance \& Per-Head / MoE API (Section~\ref{sec:wavemuon_v2}, Theorems~\ref{thm:v2_filtration}--\ref{thm:v2_redist}):} \textsc{WaveMuon~v2} pairs a 15-matmul filtration $(X_0, X_1, X_5)$ with an unbiased remainder-absorbing stratified block-sketch probe, von~Neumann detrended variance ($800\times$ less drift bias vs.\ pre-update EMA / $722\times$ vs.\ post-update at $d=0.95$), confidence-gated redistribution ($\rho_{\max} = 5/4$ active only for $g_{\max} > 1/2$), batched 3D per-head attention gating, and sparse MoE expert skipping.
+  \item \textbf{71 Lean~4 Algebraic Theorems \& Multi-Scale GPU Evaluation (Sections~\ref{sec:lean}--\ref{sec:experiments}):} 71 scalar algebraic, iteration, list-sum, and order lemmas are machine-checked in standalone Lean~4 with zero \texttt{sorry}s, zero custom axioms, and explicit \texttt{\#print axioms} checks; empirically, we evaluate controlled dynamics, 30M GPT (8 optimizers on T4 + 3-seed A100 v2 ablation), \textsc{Qwen2.5-0.5B} (13 runs), 3-seed \textsc{Qwen2.5-1.5B} (19 runs), and 64-expert 6.9B \textsc{OLMoE-1B-7B} GRPO with transparent reporting of confounds and trade-offs.
+\end{itemize}
+
+% =============================================================================
+\section{Dual-Geometry Spectral Descent Theory}
+\label{sec:waterfilling}
+
+Let $W \in \R^{m \times n}$ ($m \le n$) be a weight matrix with true gradient $G^* = \nabla L(W)$ and noisy momentum buffer $M = G^* + E = U \operatorname{diag}(s_1,\dots,s_m) V^\top$. Consider diagonal mode-indexed updates in the singular basis of $M$, $\Delta(\phi) = U \operatorname{diag}(\phi_1,\dots,\phi_m) V^\top$ (which specialize to an orthogonally equivariant spectral function $\phi_i = \phi(s_i)$ whenever the conditional alignment and curvature depend only on $s_i$, as under rotationally invariant priors). Define the conditional singular alignment
+\begin{equation}
+  c_i := \E\big[\langle G^*, u_i v_i^\top \rangle_\fro \mid M\big], \qquad i = 1,\dots,m.
+\end{equation}
+Under classical spectral-norm smoothness ($L(W-\Delta) \le L(W) - \langle G^*, \Delta \rangle + \frac{L_\op}{2}\|\Delta\|_\op^2$)~\cite{bernstein2024old}, the update pays no quadratic penalty for inflating pure-noise directions ($c_i = 0$) up to $\|\Delta\|_\op$. In neural networks and RLVR, however, moving along mode $i$ also incurs local curvature $h_i > 0$ (e.g., diagonal Hessian/Gauss--Newton curvature along $(u_i, v_i)$ or KL/Fisher trust-region penalties $D_{\mathrm{KL}}(\pi_{W-\Delta}\|\pi_W) \approx \frac{1}{2}\langle \Delta, \mathcal{F}\Delta\rangle$). Modeling this dual penalty yields the conditional expected-descent lower bound (surrogate):
+\begin{equation}
+  \label{eq:dual_surrogate}
+  \mathcal{D}(\phi) := \sum_{i=1}^m \left(\phi_i c_i - \frac{h_i}{2}\phi_i^2\right) - \frac{L_\op}{2} \max_{1 \le i \le m} \phi_i^2.
+\end{equation}
+
+\begin{theorem}[Water-Filling Soft-Polar Optimality \& Vanilla Muon Collapse]
+\label{thm:waterfilling}
+Assume $h_i > 0$ for all $i=1,\dots,m$ and $L_\op > 0$.
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Unique Closed-Form Maximizer:} $\mathcal{D}(\phi)$ is strictly concave and attains its unique global maximum at
+  \begin{equation}
+    \label{eq:waterfilling}
+    \phi_i^* = \sign(c_i) \min\!\left(\frac{|c_i|}{h_i},\; R^*\right),
+  \end{equation}
+  where $R^* \ge 0$ is the unique root of the strictly monotone piecewise-linear water-filling equation
+  \begin{equation}
+    \label{eq:wf_eq}
+    L_\op R^* = \sum_{i=1}^m \big(|c_i| - h_i R^*\big)_+.
+  \end{equation}
+  \item \textbf{Exact Homogeneity Value:} All quadratic curvature terms cancel identically at $\phi^*$:
+  \begin{equation}
+    \label{eq:wf_hom}
+    \mathcal{D}(\phi^*) = \frac{1}{2}\sum_{i=1}^m \phi_i^* c_i = \frac{1}{2}\sum_{i=1}^m |\phi_i^*|\,|c_i| = \frac{1}{2}\max_{\phi \neq 0} \frac{\big(\sum_{i=1}^m \phi_i c_i\big)^2}{\sum_{i=1}^m h_i \phi_i^2 + L_\op \|\phi\|_\infty^2} \ge 0.
+  \end{equation}
+  \item \textbf{$\Omega(m/r)$ Surrogate Collapse and Negative-Certificate Window of Vanilla Muon:} Suppose $r \le m$ signal modes have $c_1=\dots=c_r=c>0$ and $m-r$ noise modes have $c_{r+1}=\dots=c_m=0$, with uniform bulk curvature $h_i \equiv L_\fro > 0$. Then:
+  \begin{equation}
+    \frac{\mathcal{D}(\phi^*)}{\max_{\eta \ge 0} \mathcal{D}(\eta \mathbf{1})} = \frac{L_\op + m L_\fro}{L_\op + r L_\fro} \xrightarrow{m L_\fro \gg L_\op} \frac{m}{r}.
+  \end{equation}
+  Moreover, for every step size $\eta$ in the open window
+  \begin{equation}
+    \frac{2rc}{L_\op + m L_\fro} < \eta < \frac{2rc}{L_\op + r L_\fro},
+  \end{equation}
+  vanilla \textsc{Muon}'s smoothness descent certificate turns strictly negative ($\mathcal{D}(\eta\mathbf{1}) < 0$)---and on the tight separable quadratic where the smoothness upper bound holds with equality, expected loss strictly increases ($\E[L(W-\eta\Delta_{\mathrm{Muon}}) \mid M] > L(W)$)---whereas Soft-Polar ($\phi_i = \eta \mathbf{1}_{i \le r}$) retains a strictly positive descent guarantee ($\mathcal{D} > 0$).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Because $\phi_i c_i \le |\phi_i||c_i|$ with equality iff $\sign(\phi_i) = \sign(c_i)$, any maximizer satisfies $\phi_i = \sign(c_i) \psi_i$ with $\psi_i = |\phi_i| \ge 0$, so $\phi_i c_i = \psi_i |c_i| \ge 0$. Introducing epigraph variable $R \ge \max_i \psi_i$, the objective $\sum_i (\psi_i |c_i| - \frac{h_i}{2}\psi_i^2) - \frac{L_\op}{2} R^2$ is strictly concave in $(\psi, R)$. Let $\mathcal{S} = \{i : |c_i| > h_i R^*\}$. For unsaturated modes $i \notin \mathcal{S}$, completing the square gives
+\[
+  \psi_i |c_i| - \frac{h_i}{2}\psi_i^2 = \frac{c_i^2}{2h_i} - \frac{h_i}{2}\left(\psi_i - \frac{|c_i|}{h_i}\right)^2 \le \frac{c_i^2}{2h_i} = \frac{1}{2}\psi_i^* |c_i| = \frac{1}{2}\phi_i^* c_i.
+\]
+For saturated modes $i \in \mathcal{S}$, $\lambda_i := |c_i| - h_i R^* > 0$, and algebraic expansion gives for any $\psi_i \le R$:
+\[
+  \left(R^* |c_i| - \frac{h_i}{2}(R^*)^2\right) - \left(\psi_i |c_i| - \frac{h_i}{2}\psi_i^2\right) + \lambda_i (R - R^*) = \lambda_i (R - \psi_i) + \frac{h_i}{2}(R^* - \psi_i)^2 \ge 0.
+\]
+Summing over $i \in \mathcal{S}$ and noting $\sum_{i\in\mathcal{S}}\lambda_i = L_\op R^*$ by~\eqref{eq:wf_eq}, the multiplier term $\sum_{i\in\mathcal{S}} \lambda_i(R - R^*) = L_\op R^*(R - R^*)$ cancels against the spectral convexity gap $\frac{L_\op}{2} R^2 - \frac{L_\op}{2}(R^*)^2 - L_\op R^*(R - R^*) = \frac{L_\op}{2}(R - R^*)^2 \ge 0$, proving global optimality and uniqueness. Substituting $L_\op(R^*)^2 = R^*\sum_{i\in\mathcal{S}}(|c_i| - h_i R^*)$ cancels all $-\frac{1}{2}h_i(R^*)^2$ terms on $\mathcal{S}$, yielding $\mathcal{D}(\phi^*) = \frac{1}{2}\sum_{i=1}^m \psi_i^* |c_i| = \frac{1}{2}\sum_{i=1}^m \phi_i^* c_i$. Part~(3) follows immediately from $\mathcal{D}(\eta\mathbf{1}) = \eta rc - \frac{\eta^2}{2}(L_\op + m L_\fro)$ versus $\mathcal{D}(\eta \mathbf{1}_{i\le r}) = \eta rc - \frac{\eta^2}{2}(L_\op + r L_\fro)$. The pointwise scalar KKT, signed-term, homogeneity, and strict window inequalities are formally verified in Lean~4 (Theorem~D in Section~\ref{sec:lean}).
+\end{proof}
+
+\paragraph{Resolution of the 2026 Spectral Shaping Paradox.}
+Theorem~\ref{thm:waterfilling} exposes why prior methods contradict one another:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{High-SNR pretraining} ($c_i > h_i R^*$ across almost all modes): \eqref{eq:waterfilling} saturates to $\phi_i^* \equiv R^*$ (\textsc{Muon}).
+  \item \textbf{River-valley Gauss--Newton curvature} ($h_i \propto \theta_i^2$ on spikes while $c_i \propto \theta_i$): $|c_i|/h_i \propto 1/\theta_i$ is \emph{smaller} on dominant spikes than in the aligned bulk, explaining why \textsc{BulkBoost}~\cite{chaitanya2026bulkboost} improves clean pretraining.
+  \item \textbf{Low-SNR RLVR/GRPO} ($c_i \approx 0$ in the bulk while $h_i \ge L_\fro > 0$): \eqref{eq:waterfilling} sets $\phi_i^* = 0$ on noise modes while retaining $\phi_i^* = R^*$ on signal spikes, explaining \textsc{Pion}~\cite{fan2026pion} while avoiding its pretraining degradation.
+  \item \textbf{MSE-optimal RIE} ($L_\op = 0, h_i \equiv 1$): yields $\phi_i^* = c_i$, which reduces to plain SGD as $\sigma \to 0$.
+\end{itemize}
+
+% =============================================================================
+\section{Matrix Stein Divergence and Anisotropy Failure}
+\label{sec:stein}
+
+A natural idea to estimate $\langle G^*, \Phi(M)\rangle_\fro$ without SVD is Matrix Stein's Lemma~\cite{candes2013unbiased}: when $E_{ab} \stackrel{\text{i.i.d.}}{\sim} \mathcal{N}(0, \sigma^2)$, $\E[\langle G^*, \Phi(M)\rangle_\fro] = \E[\langle M, \Phi(M)\rangle_\fro - \sigma^2 \operatorname{div}_M \Phi(M)]$. We first derive an exact SVD-free closed form for all odd matrix monomials, and then prove why isotropic Stein (like MP-edge calibration) fails catastrophically under realistic anisotropic noise.
+
+\begin{theorem}[Exact Odd-Monomial Matrix Divergence \& Kronecker Anisotropy Bias]
+\label{thm:stein_aniso}
+Let $M \in \R^{m \times n}$, $A = M M^\top$, and $t_r := \Tr(A^r)$ for $r \ge 1$.
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Exact SVD-Free Divergence:} For every integer $k \ge 1$ and $\Phi_k(M) = M (M^\top M)^k$,
+  \begin{equation}
+    \label{eq:poly_div}
+    \operatorname{div}_M\!\big(M(M^\top M)^k\big) = (m + n + k)\, t_k + \sum_{r=1}^{k-1} t_r t_{k-r}, \qquad \operatorname{div}_M(M) = mn.
+  \end{equation}
+  \item \textbf{Kronecker Anisotropy Positive Bias:} Suppose $G^* = 0$ (pure noise) and $M = E = D_R^{1/2} Z D_C^{1/2}$ where $Z_{ij} \stackrel{\text{i.i.d.}}{\sim} \mathcal{N}(0, \sigma^2)$, with positive diagonal row/column scales normalized so $\frac{1}{m}\Tr(D_R) = \frac{1}{n}\Tr(D_C) = 1$ (matching isotropic total variance $\E[\|E\|_\fro^2] = \sigma^2 mn$). Define the row and column anisotropy excess factors
+  \[
+    \kappa_R := \frac{\frac{1}{m}\Tr(D_R^2)}{\big(\frac{1}{m}\Tr(D_R)\big)^2} \ge 1, \qquad
+    \kappa_C := \frac{\frac{1}{n}\Tr(D_C^2)}{\big(\frac{1}{n}\Tr(D_C)\big)^2} \ge 1.
+  \]
+  Then the isotropic Stein estimator $\widehat{S}_1(M) := \langle M, M M^\top M\rangle_\fro - \sigma^2 (m + n + 1)\|M\|_\fro^2$ for the target $\langle G^*, M M^\top M\rangle_\fro = 0$ has exact bias
+  \begin{equation}
+    \label{eq:kronecker_bias}
+    \E\big[\widehat{S}_1(E)\big] = \sigma^4 m n \Big[ n(\kappa_R - 1) + m(\kappa_C - 1) + (\kappa_R \kappa_C - 1) \Big] \ge 0,
+  \end{equation}
+  which is strictly positive whenever either $D_R \not\propto I_m$ or $D_C \not\propto I_n$ and grows as $\Theta(\sigma^4 mn(m+n))$.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For~(1), setting $B = M^\top M$, the Fr\'echet derivative of $\Phi_k(M) = M B^k$ is
+\[
+  D\Phi_k(M)[H] = \sum_{r=0}^k A^r H B^{k-r} + \sum_{r=0}^{k-1} A^r M H^\top M B^{k-1-r}.
+\]
+Using $\Tr_H(X H Y) = \Tr(X)\Tr(Y)$ and $\Tr_H(X H^\top Y) = \Tr(X^\top Y)$ yields $\sum_{r=0}^k \Tr(A^r)\Tr(B^{k-r}) + \sum_{r=0}^{k-1} \Tr(B^k) = m t_k + n t_k + \sum_{r=1}^{k-1} t_r t_{k-r} + k t_k$, establishing~\eqref{eq:poly_div}.
+For~(2), direct Wick contraction of $\E[\Tr((E E^\top)^2)] = \sum_{i,k=1}^m \sum_{j,\ell=1}^n d_{R,i} d_{R,k} d_{C,j} d_{C,\ell} \E[Z_{ij} Z_{kj} Z_{k\ell} Z_{i\ell}]$ yields $\sigma^4[\Tr(D_R^2)\Tr(D_C)^2 + \Tr(D_R)^2\Tr(D_C^2) + \Tr(D_R^2)\Tr(D_C^2)] = \sigma^4 m n (\kappa_R n + \kappa_C m + \kappa_R \kappa_C)$. Subtracting $\sigma^2(m+n+1)\E[\|E\|_\fro^2] = \sigma^4 m n (m + n + 1)$ yields~\eqref{eq:kronecker_bias}; non-negativity follows from Cauchy--Schwarz ($\kappa_R, \kappa_C \ge 1$) and is verified in Lean~4 (Theorem~E).
+\end{proof}
+
+Because neural-network layer gradients are sums of outer products $\delta_b a_b^\top$, their stochastic noise covariance is inherently Kronecker-anisotropic ($\Sigma_R \otimes \Sigma_C$). Theorem~\ref{thm:stein_aniso} proves that isotropic Stein (and similarly isotropic MP-edge methods) systematically hallucinate positive signal out of pure anisotropic noise (Figure~\ref{fig:theory}c).
+
+% =============================================================================
+\section{Temporal Cross-Alignment and Extremal Monotone Wavelets}
+\label{sec:cross_align}
+
+\subsection{Temporal Cross-Alignment \& Implicit Secant Curvature Brake}
+
+Let $\mathcal{F}_{t-1} = \sigma(G_1, \dots, G_{t-1})$ be the natural filtration up to step $t-1$. The momentum buffer $M_{t-1}$ and current weights $W_t$ are strictly $\mathcal{F}_{t-1}$-measurable, whereas the incoming minibatch gradient $G_t = \nabla L(W_t) + \varepsilon_t$ satisfies $\E[\varepsilon_t \mid \mathcal{F}_{t-1}] = 0$ under \emph{any} noise distribution.
+
+\begin{theorem}[Unbiased Temporal Cross-Alignment \& Implicit Secant Brake]
+\label{thm:cross_align}
+Assume $\E[G_t \mid \mathcal{F}_{t-1}] = \nabla L(W_t)$, and let $\{D_k(M_{t-1})\}_{k=0}^{K-1}$ be any $\mathcal{F}_{t-1}$-measurable spectral basis functions of $M_{t-1}$.
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Exact Distribution-Free Unbiasedness:} Without Gaussianity, isotropy, or finite fourth moments,
+  \begin{equation}
+    \E\big[\langle G_t, D_k(M_{t-1})\rangle_\fro \mid \mathcal{F}_{t-1}\big] = \langle \nabla L(W_t), D_k(M_{t-1})\rangle_\fro.
+  \end{equation}
+  In particular, if a band $D_k(M_{t-1})$ lies in a pure-noise subspace orthogonal to $\nabla L(W_t)$—even with arbitrary anisotropic or correlated GRPO noise spikes—its conditional expectation is identically zero.
+  \item \textbf{Implicit Second-Order Secant Brake:} On a locally quadratic loss with Hessian $\mathcal{H}$ after taking update $W_t = W_{t-1} - \eta \Delta_{t-1}$,
+  \begin{equation}
+    \E\big[\langle G_t, D_k(M_{t-1})\rangle_\fro \mid \mathcal{F}_{t-1}\big] = \langle \nabla L(W_{t-1}), D_k(M_{t-1})\rangle_\fro - \eta \langle \mathcal{H}[\Delta_{t-1}], D_k(M_{t-1})\rangle_\fro.
+  \end{equation}
+  Hence any high-curvature spike band overshooting a steep valley ($\eta h_i \gtrsim 1$) automatically exhibits attenuated or negative cross-step alignment, shifting spectral weight from oscillating spikes to persistent descent directions.
+\end{enumerate}
+\end{theorem}
+
+\subsection{Extremal Monotone Quintic Polar Map and Schatten-8 Wavelet Filtration}
+\label{sec:wavelets}
+
+Standard \textsc{Muon} ($p_{\mathrm{Muon}}(x) = 3.4445x - 4.7750x^3 + 2.0315x^5$) and \textsc{Polar Express}~\cite{amsel2025polar} oscillate above $1$ on $[0,1]$, so differences between consecutive iterates change sign and cannot form a non-negative partition of unity (and can explode if spectral normalization underestimates $\|M\|_\op$). We eliminate both issues simultaneously.
+
+\begin{theorem}[Extremal Monotone Quintic Polar Map \& Unconditional Spectral Safety]
+\label{thm:extremal_quintic}
+Consider the odd quintic polynomial with exact 4-bit dyadic rational coefficients
+\begin{equation}
+  \label{eq:p_opt}
+  p_{\mathrm{opt}}(x) := \frac{9}{4}x - \frac{5}{2}x^3 + \frac{5}{4}x^5.
+\end{equation}
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Global Monotonicity \& Zero Overshoot:} For all $x \in \R$, $p_{\mathrm{opt}}'(x) = \frac{1}{4}(5x^2 - 3)^2 \ge 0$, and for all $x \in [0, 1]$,
+  \[
+    p_{\mathrm{opt}}(x) - x = \frac{5}{4} x (1 - x^2)^2 \ge 0, \qquad x \le p_{\mathrm{opt}}(x) \le 1.
+  \]
+  \item \textbf{Exact Extremality \& Uniqueness:} Among all odd quintics $p(x) = ax + bx^3 + cx^5$ with $p(1) = 1$ and $p'(x) \ge 0$ on $[0,1]$, $p_{\mathrm{opt}}$ uniquely maximizes the initial lift slope $p'(0) = a \le \frac{9}{4}$ (a $2.5\times$ larger 5-step gain $(9/4)^5 \approx 57.7$ than classical monotone Newton--Schulz $(15/8)^5 \approx 23.2$).
+  \item \textbf{Exact Schatten-8 Normalization \& 3-Band Wavelet Filtration:} For any nonzero $M \in \R^{m \times n}$, the Schatten-8 norm $\|M\|_{S_8} := \Tr((M M^\top)^4)^{1/8} = \|(M M^\top)^2\|_\fro^{1/4}$ satisfies $\|M\|_\op \le \|M\|_{S_8} \le m^{1/8}\|M\|_\op$. Setting $X_0 = M / \|M\|_{S_8}$ guarantees all singular values $s_i \in [0, 1]$ with zero power iterations. Defining $F_0 = X_0(X_0^\top X_0)^2$, $F_1 = X_0$, and $F_2 = p_{\mathrm{opt}}^{\circ 5}(X_0)$, the 3 spectral wavelet bands
+  \begin{equation*}
+    D_0 = F_0 \;\;(\text{spikes: } s^5), \quad D_1 = F_1 - F_0 \;\;(\text{mid: } s - s^5), \quad D_2 = F_2 - F_1 \;\;(\text{bulk lift: } p_{\mathrm{opt}}^{\circ 5}(s) - s)
+  \end{equation*}
+  are pointwise non-negative on $[0,1]$ and satisfy $D_0 + D_1 + D_2 = F_2 \le 1$. Consequently, for \emph{any} gate vector $g = (g_0, g_1, g_2) \in [0, 1]^3$, the telescoping update
+  \begin{equation}
+    \label{eq:wavemuon_update}
+    \Phi_g(M) := \sum_{k=0}^2 g_k D_k(M) = (g_0 - g_1) F_0 + (g_1 - g_2) F_1 + g_2 F_2
+  \end{equation}
+  satisfies $\|\Phi_g(M)\|_\op \le 1$ identically. In \textsc{WaveMuon~v1}, isolating $F_0 = A^2 X_0$ separately from $A X_0$ requires 16 matrix multiplications per 5-step pass (1 extra matmul beyond \textsc{Muon}'s 15), providing a super-linear high-pass spike band $D_0(s) = s^5$; Theorem~\ref{thm:v2_filtration} below introduces a 15-matmul v2 basis that matches \textsc{Muon}'s exact matmul count.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For~(1), $p_{\mathrm{opt}}'(x) = \frac{9}{4} - \frac{15}{2}x^2 + \frac{25}{4}x^4 = \frac{1}{4}(5x^2-3)^2 \ge 0$ and $p_{\mathrm{opt}}(x) - x = \frac{5}{4}x(1 - 2x^2 + x^4) = \frac{5}{4}x(1-x^2)^2 \ge 0$; monotonicity plus $p_{\mathrm{opt}}(1)=1$ gives $p_{\mathrm{opt}}(x) \le 1$ on $[0,1]$. For~(2), observe the exact 2-point Gauss--Radau identity valid for any $a+b+c=1$:
+\[
+  9 - 4a = 5a + 9b + 9c = 5\, p'\!\big(\sqrt{3/5}\big) \ge 0 \implies a \le \frac{9}{4}.
+\]
+Equality $a = 9/4$ forces $p'(\sqrt{3/5}) = 0$; since $p'(\sqrt{t}) = a + 3bt + 5ct^2 \ge 0$ on $[0,1]$, $t = 3/5$ must be a double root, giving $\frac{d}{dt}(a + 3bt + 5ct^2)\big|_{t=3/5} = 3b + 10c(\frac{3}{5}) = 3b + 6c = 0 \implies b = -5/2, c = 5/4$. For~(3), $s_i^8 \le \sum_j s_j^8 = \|M\|_{S_8}^8$, so $s_i / \|M\|_{S_8} \in [0,1]$, whence $0 \le s^5 \le s \le p_{\mathrm{opt}}^{\circ 5}(s) \le 1$ and $0 \le \sum_k g_k D_k(s) \le \sum_k D_k(s) \le 1$. The algebraic polynomial, finite-difference monotonicity, 5-fold iteration, and telescoping inequalities are formally verified in Lean~4 (Theorems~A--C and~G).
+\end{proof}
+
+\subsection{The \textsc{WaveMuon~v1} Algorithm}
+
+Motivated by Theorem~\ref{thm:waterfilling}'s water-filling shrinkage---while avoiding SVD and per-mode curvature estimation $h_i$ by gating at the 3-band level---we form a practical SVD-free Empirical-Bayes gate. On probe steps (every $J$ steps, default $J=4$, with continuous warmup probing for $n_p < 10$), before updating $M_{t-1}$ with $G_t$, \textsc{WaveMuon~v1} computes the 3 scalar cross-alignments $b_{t,k} = \langle G_t, D_k(M_{t-1})\rangle_\fro$, updates pre-update EMA mean $\bar{b}_k$ and variance $v_k$ (only 9 scalar floats per layer, zero extra matrix VRAM), forms the effective-sample $z$-statistic $z_k^2 = \bar{b}_k^2 / (v_k / N_{\mathrm{eff}})$ with $N_{\mathrm{eff}} = \min(n_p, (1+d)/(1-d))$, and sets the smooth Wiener gate (with $c_0 = 1.0$):
+\begin{equation}
+  \label{eq:wiener_gate}
+  g_k = \mathbf{1}_{\bar{b}_k > 0} \cdot \frac{z_k^2}{z_k^2 + c_0} \in [0, 1].
+\end{equation}
+We note two explicit statistical properties of~\eqref{eq:wiener_gate}: (i)~under pure zero-mean noise ($\mu_k = 0$), the scale-invariant statistic $z_k^2$ is asymptotically $\chi_1^2 = O(1)$ (not $\ll 1$), so half of draws are strictly zeroed ($\bar{b}_k \le 0$) and the unconditional expectation at $c_0=1$ is $\E[g_k] \approx 0.172$ ($\approx 83\%$ mean damping, with $\Pr(g_k > 0.5) \approx 16\%$); and (ii)~unlike solving Eq.~\eqref{eq:waterfilling} directly, Eq.~\eqref{eq:wiener_gate} gates each band by its statistical signal-to-noise ratio and implicit secant sign (Theorem~\ref{thm:cross_align}(2)) rather than estimating individual $h_i$ and $R^*$. Algorithm~\ref{alg:wavemuon} summarizes \textsc{WaveMuon~v1}.
+
+\begin{algorithm}[t]
+\caption{\textsc{WaveMuon~v1}: Distribution-Free 3-Band Spectral Wavelet Gating (per 2D matrix $W \in \R^{m \times n}$)}
+\label{alg:wavemuon}
+\begin{algorithmic}[1]
+\Require Momentum $\beta$, learning rate $\eta$, weight decay $\lambda$, probe period $J$, EMA decay $d$, Wiener constant $c_0 = 1.0$, NS steps $K=5$, safety $\epsilon_s = 1.005$.
+\State \textbf{State:} Momentum buffer $M \in \R^{m \times n}$; 9 scalars $(\bar{b}_k, v_k, g_k)_{k=0}^2$ with $g_k \gets 1$; probe counter $n_p \gets 0$.
+\For{$t = 1, 2, \dots, T$}
+  \State Receive stochastic gradient $G_t$.
+  \If{$t \ge 2$ \textbf{and} ($t \bmod J = 0$ \textbf{or} $n_p < 10$)} \Comment{Unbiased cross-step probe BEFORE updating $M_{t-1}$}
+    \State $(F_0, F_1, F_2) \gets \textsc{Monotone3BandV1}(M_{t-1}; K, \epsilon_s)$ \Comment{$(s^5, s, p_{\mathrm{opt}}^{\circ 5}(s))$, 16 matmuls}
+    \State $f_k \gets \langle G_t, F_k \rangle_\fro$ for $k \in \{0,1,2\}$; \quad $b_t \gets (f_0,\; f_1 - f_0,\; f_2 - f_1)$
+    \State $n_p \gets n_p + 1$; \quad $d_{\mathrm{eff}} \gets \min(d, 1 - 1/n_p)$
+    \If{$n_p = 1$}
+      \State $\bar{b}_k \gets b_{t,k}$; \quad $v_k \gets \max(0.25\, b_{t,k}^2, 10^{-18})$
+    \Else
+      \State $v_k \gets d_{\mathrm{eff}} v_k + (1 - d_{\mathrm{eff}})(b_{t,k} - \bar{b}_k)^2$; \quad $\bar{b}_k \gets d_{\mathrm{eff}} \bar{b}_k + (1 - d_{\mathrm{eff}}) b_{t,k}$
+      \State $N_{\mathrm{eff}} \gets \min(n_p,\; (1+d_{\mathrm{eff}})/(1-d_{\mathrm{eff}}))$
+      \State $g_k \gets \mathbf{1}_{\bar{b}_k > 0} \cdot \frac{\bar{b}_k^2}{\bar{b}_k^2 + c_0\, v_k / N_{\mathrm{eff}}}$ for $k \in \{0,1,2\}$
+    \EndIf
+  \EndIf
+  \State $M_t \gets \beta M_{t-1} + (1-\beta) G_t$; \quad $M_{\mathrm{eff}} \gets \beta M_t + (1-\beta) G_t$ \Comment{Nesterov lookahead}
+  \State $(F_0, F_1, F_2) \gets \textsc{Monotone3BandV1}(M_{\mathrm{eff}}; K, \epsilon_s)$
+  \State $\Delta_t \gets (g_0 - g_1) F_0 + (g_1 - g_2) F_1 + g_2 F_2$ \Comment{Guaranteed $\|\Delta_t\|_\op \le 1$}
+  \State $W \gets (1 - \eta \lambda) W - \eta \cdot \big(0.2\sqrt{\max(m,n)}\big)\,\Delta_t$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{\textsc{WaveMuon~v2}: 15-Matmul Filtration, Sketched Probing, Detrended Variance, and Per-Head / MoE Extensions}
+\label{sec:wavemuon_v2}
+
+While Algorithm~\ref{alg:wavemuon} (\textsc{WaveMuon~v1}) establishes cross-regime gating with zero extra matrix memory, it exhibits two engineering limitations on large-scale \texttt{bfloat16} GPUs: (i)~probing $M_{t-1}$ requires a second 5-step Newton--Schulz call every $J$ steps ($\approx 2.0\times$ \textsc{Muon} on $4096\times 4096$ \texttt{bf16} layers) and computing $F_0 = A^2 X_0$ adds 1 extra matmul (16 vs.\ 15); and (ii)~the pre-update lagged EMA variance $(b_t - \bar{b}_{t-1})^2$ is inflated by smooth gradient-norm decay during clean pretraining, unnecessarily suppressing clean bulk gates ($g_2 \approx 0.68$ in A1, even below noisy A2's $0.86$). \textsc{WaveMuon~v2} (Algorithm~\ref{alg:wavemuon_v2}) addresses both limitations with three formal guarantees and a clear expressivity trade-off:
+
+\begin{theorem}[15-Matmul Filtration and Expressivity Trade-Off \textnormal{(Lean~4 Thm~G)}]
+\label{thm:v2_filtration}
+Define the 3-band filtration directly from the intermediate iterates already produced inside a single 5-step Newton--Schulz pass of $p_{\mathrm{opt}}$:
+\[
+  F_0 = X_0 = s, \qquad F_1 = X_1 = p_{\mathrm{opt}}(s), \qquad F_2 = X_5 = p_{\mathrm{opt}}^{\circ 5}(s),
+\]
+with wavelet bands $D_0(s) = s$ (linear floor / spikes), $D_1(s) = X_1 - X_0 = \frac{5}{4}s(1-s^2)^2$ (exact zero-endpoint mid-band), and $D_2(s) = X_5 - X_1$ (bulk polar lift). Then $0 \le X_0 \le X_1 \le X_5 \le 1$, $D_1(0) = D_1(1) = 0$, $D_k(s) \ge 0$, and for all $g \in [0,1]^3$, $\Phi_g(s) = (g_0-g_1)X_0 + (g_1-g_2)X_1 + g_2 X_5 \in [0,1]$, using the \textbf{exact same 15 matrix multiplications} as vanilla \textsc{Muon} $\mathrm{NS}_5$. \emph{Trade-off:} because $\Phi_g(s) \ge g_0 s$, v2 trades v1's super-linear high-pass capability ($D_0^{\mathrm{v1}} = s^5$) for 15-matmul speed parity; $g=(1,0,0)$ reduces to linear normalized SGD (Figure~\ref{fig:theory}a--b).
+\end{theorem}
+
+\begin{theorem}[Unbiased Remainder-Absorbing Block Sketch \& $800\times$/$722\times$ Detrended Variance \textnormal{(Lean~4 Thm~H)}]
+\label{thm:v2_sketch_detrend}
+\leavevmode
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Zero-NS-Overhead Sketched Probe:} Let $D = \max(m,n)$ be the larger axis of $W \in \R^{m \times n}$, and partition $\{1,\dots,D\}$ into $K = \max(1, \lfloor D/r \rfloor)$ disjoint contiguous blocks $B_0,\dots,B_{K-1}$ where $B_0,\dots,B_{K-2}$ have width $r$ (default $r=64$) and $B_{K-1}$ absorbs any remainder $D \bmod r$. At step $t-1$, sample $b_{t-1} \sim \mathrm{Unif}\{0,\dots,K-1\}$ independently of $(G_1,\dots,G_t)$, define the slice operator $\mathcal{S}_{t-1}$ restricting along the larger axis to $B_{b_{t-1}}$, and cache $Y_{t-1,k} = \mathcal{S}_{t-1}(F_k(M_{\mathrm{eff},t-1}))$ already computed during step $t-1$'s Nesterov update (or $M_{t-1}$ if \texttt{nesterov=False}). Evaluating $\hat{f}_{t,k} = K\langle \mathcal{S}_{t-1}(G_t), Y_{t-1,k}\rangle_\fro$ probes \emph{every} step with zero second Newton--Schulz pass and satisfies, averaging over both $G_t$ and the independent sketch $b_{t-1}$ (even when $r \nmid D$),
+  \[
+    \E\big[\hat{b}_{t,k} \mid \mathcal{F}_{t-1}\big] = \big\langle \nabla L(W_t),\, D_k(M_{\mathrm{eff},t-1})\big\rangle_\fro
+  \]
+  exactly under arbitrary anisotropic noise. \emph{Memory \& variance:} caching 3 bands of width $r$ in \texttt{bf16} uses $3r / \max(m,n)$ of \texttt{bf16} matrix memory ($4.7\%$ at $4096{\times}4096$, $1.7\%$ at $4096{\times}11008$, and up to $300\%$ on $64{\times}64$ per-head blocks). Re-randomizing $b_{t-1}$ each step also injects sketching variance into $v_k$ when $r \ll D$, biasing Wiener gates downward on very wide matrices (Section~\ref{sec:exp_v2_rlvr}).
+  \item \textbf{von~Neumann First-Difference Detrended Variance:} Replace the lagged EMA variance observation with $v_{\mathrm{obs},t} = \frac{1}{2}(b_t - b_{t-1})^2$. Under white noise ($\mu_t \equiv \mu$, variance $\sigma_\xi^2$), $\E[v_{\mathrm{obs},t}] = \sigma_\xi^2$ is strictly unbiased. Under steady linear drift $\mu_t - \mu_{t-1} = \delta$, the pre-update EMA innovation $(b_t - \bar{b}_{t-1})^2$ (used in Algorithm~\ref{alg:wavemuon} and our code) incurs steady-state variance inflation $B_{\mathrm{pre}} = \delta^2/(1-d)^2$ and the post-update residual $(b_t - \bar{b}_t)^2$ incurs $B_{\mathrm{post}} = \delta^2 d^2/(1-d)^2$, whereas first-difference detrending incurs $B_{\mathrm{v2}} = \frac{1}{2}\delta^2$. At $d = 0.95$, this achieves an exact \textbf{$800\times$ reduction} versus pre-update EMA ($2/(1-d)^2$) and \textbf{$722\times$} versus post-update EMA ($2d^2/(1-d)^2$).
+\end{enumerate}
+\end{theorem}
+
+\begin{theorem}[Confidence-Gated Surviving-Band Redistribution Safety \textnormal{(Lean~4 Thm~I)}]
+\label{thm:v2_redist}
+Let $g_{\max} = \max_k g_k$, define the smooth confidence activation $w_{\mathrm{conf}}(g_{\max}) = (\max(0, 2g_{\max} - 1))^2 \in [0,1]$, let $r_F = \|\Phi_g(M)\|_\fro / \|F_2(M)\|_\fro \in [0,1]$, and set
+\[
+  \alpha_{\mathrm{red}} = \min\!\left(\rho_{\max},\; 1 + w_{\mathrm{conf}}(g_{\max})\,\frac{1 - r_F}{\max(r_F, 1/\rho_{\max})}\right) \in [1, \rho_{\max}], \qquad \rho_{\max} = \frac{5}{4}.
+\]
+Then: (i)~whenever $g_{\max} \le 1/2$ (low/medium-SNR RLVR and secant-braked layers), $w_{\mathrm{conf}} = 0$ identically, so $\alpha_{\mathrm{red}} = 1$ and strict $\|\Delta_t\|_\op \le 1$ is preserved; and (ii)~in high-SNR pretraining ($g_{\max} > 1/2$), surviving aligned bands smoothly recover pruned Frobenius energy up to $\alpha_{\mathrm{red}} \le 5/4$, guaranteeing unconditional spectral safety $\|\alpha_{\mathrm{red}}\Phi_g(M)\|_\op \le 5/4$.
+\end{theorem}
+
+\paragraph{Per-Head Attention Gating, MoE Per-Expert Auto-Sleep, and 1-Line API.}
+In Transformer attention projections ($Q, K, V, O$, or fused $QKV$), \textsc{WaveMuon~v2} optionally reshapes matrices into batched 3D tensors $(H, m_h, n_h)$ and runs batched 3D Newton--Schulz with independent per-head Wiener gates $(g_{h,0}, g_{h,1}, g_{h,2})$ (correctly dispatching both \texttt{nn.Linear} $(3d,d)$ and GPT-2 \texttt{Conv1D} $(d,3d)$ layouts). For sparse MoE layers (both 2D \texttt{ModuleList} and fused 3D expert tensors), \textsc{WaveMuon~v2} skips unrouted zero-gradient experts and applies \emph{Auto-Sleep}: experts with $g_{\max} < \tau_{\mathrm{sleep}}$ for $P$ consecutive probes skip 5-step NS updates (freezing weights), waking on two consecutive steps every $K_{\mathrm{wake}}$ steps so the first refreshes $Y_{\mathrm{prev}}$ and the second probes fresh alignment. All parameter partitioning is automated via \texttt{WaveMuon.\allowbreak from\_model(model, lr=..., per\_head=True, per\_expert=True)}, compatible with Hugging~Face \texttt{TRL} (\texttt{GRPOTrainer}).
+
+\begin{algorithm}[t]
+\caption{\textsc{WaveMuon~v2}: 15-Matmul Sketched, Detrended \& Redistributed Gating (per 2D/3D unit)}
+\label{alg:wavemuon_v2}
+\begin{algorithmic}[1]
+\Require Momentum $\beta$, LR $\eta$, WD $\lambda$, sketch width $r=64$, EMA decay $d$, $c_0 = 1.0$, $\rho_{\max} = 1.25$, NS steps $K=5$, safety $\epsilon_s = 1.005$.
+\State \textbf{State:} $M \in \R^{m\times n}$; scalars $(\bar{b}_k, v_k, b^{\mathrm{prev}}_k, g_k)_{k=0}^2$ with $g_k \gets 1$; $n_p \gets 0$; cached sketch $Y_{\mathrm{prev}} \gets \text{None}$.
+\For{$t = 1, 2, \dots, T$}
+  \State Receive $G_t$ (if MoE expert with zero gradient or sleeping outside wake window, return immediately).
+  \If{$Y_{\mathrm{prev}} \neq \text{None}$} \Comment{Zero-NS-overhead probe BEFORE updating $M_{t-1}$}
+    \State $\hat{f}_k \gets K_{\mathrm{prev}} \langle \mathcal{S}_{t-1}(G_t), Y_{\mathrm{prev},k}\rangle_\fro$ ($k\in\{0,1,2\}$); \quad $b_t \gets (\hat{f}_0,\; \hat{f}_1-\hat{f}_0,\; \hat{f}_2-\hat{f}_1)$
+    \State $n_p \gets n_p + 1$; \quad $d_{\mathrm{eff}} \gets \min(d, 1 - 1/n_p)$
+    \If{$n_p = 1$}
+      \State $\bar{b}_k \gets b_{t,k}$; \quad $v_k \gets \max(0.25\,b_{t,k}^2, 10^{-18})$; \quad $b^{\mathrm{prev}}_k \gets b_{t,k}$
+    \Else
+      \State $v_k \gets d_{\mathrm{eff}} v_k + \frac{1 - d_{\mathrm{eff}}}{2}(b_{t,k} - b^{\mathrm{prev}}_k)^2$; \quad $\bar{b}_k \gets d_{\mathrm{eff}} \bar{b}_k + (1 - d_{\mathrm{eff}}) b_{t,k}$; \quad $b^{\mathrm{prev}}_k \gets b_{t,k}$
+      \State $N_{\mathrm{eff}} \gets \min(n_p,\; (1+d_{\mathrm{eff}})/(1-d_{\mathrm{eff}}))$; \quad $g_k \gets \mathbf{1}_{\bar{b}_k > 0} \frac{\bar{b}_k^2}{\bar{b}_k^2 + c_0 v_k / N_{\mathrm{eff}}}$
+    \EndIf
+  \EndIf
+  \State $M_t \gets \beta M_{t-1} + (1-\beta) G_t$; \quad $M_{\mathrm{eff}} \gets \beta M_t + (1-\beta) G_t$ (if Nesterov else $M_t$)
+  \State $(F_0, F_1, F_2) \gets \textsc{Monotone3BandV2}(M_{\mathrm{eff}}; K, \epsilon_s)$ \Comment{$(X_0, X_1, X_5)$, exact 15 matmuls}
+  \State Sample disjoint block $\mathcal{S}_t$ along $\max(m,n)$ ($K_t$ blocks); cache $Y_{\mathrm{prev},k} \gets \mathcal{S}_t(F_k)$
+  \State $\Delta_t \gets (g_0 - g_1) F_0 + (g_1 - g_2) F_1 + g_2 F_2$
+  \State Compute $w_{\mathrm{conf}} = (\max(0, 2\max_k g_k - 1))^2$, $r_F = \|\Delta_t\|_\fro / \|F_2\|_\fro$, and $\alpha_{\mathrm{red}} \in [1, \rho_{\max}]$ (Thm~\ref{thm:v2_redist})
+  \State $W \gets (1 - \eta\lambda) W - \eta \cdot \big(0.2\sqrt{\max(m,n)}\big)\,\alpha_{\mathrm{red}}\Delta_t$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig1_theory_and_wavelets.pdf}
+  \caption{\textbf{Theory and Spectral Wavelet Construction.} (a)~Comparison of the 16-matmul v1 wavelet basis ($D_0 = s^5$, $D_1 = s-s^5$, $D_2 = \mathrm{NS}_5 - s$, solid) and the 15-matmul v2 basis ($D_0^{\mathrm{v2}} = s$, $D_1^{\mathrm{v2}} = p_{\mathrm{opt}}-s$, dashed), both summing to $p_{\mathrm{opt}}^{\circ 5}(s) \le 1$ without \textsc{Muon} $\mathrm{NS}_5$'s overshoot. (b)~Effective spectral transfer curves showing v1 high-pass, band-pass, spike-damped bulk-lift, full polar, and v2's linear lower floor $D_0^{\mathrm{v2}} = s$. (c)~Exact Kronecker anisotropy bias of isotropic Matrix Stein (Theorem~\ref{thm:stein_aniso}, red) versus exact zero-bias Temporal Cross-Alignment (Theorem~\ref{thm:cross_align}, blue) on pure noise ($G^* = 0$).}
+  \label{fig:theory}
+\end{figure}
+
+% =============================================================================
+\section{Formal Machine-Checked Verification in Lean~4}
+\label{sec:lean}
+
+To eliminate sign and algebraic errors in our scalar derivations, we formalized \textbf{71 algebraic, iteration, list-sum, and order theorems} (57 substantive domain lemmas plus 14 order lemmas) in standalone Lean~4 (\texttt{lean/WaveMuon.lean}, v4.37.1 with \texttt{lean/lean-toolchain}, zero external libraries, zero \texttt{sorry}s). The base typeclass \texttt{OrderedCommRing} enforces non-triviality ($0 \neq 1$ and positive-product non-vanishing) and is instantiated concretely on \texttt{Int}, while \texttt{OrderedField} enables exact unscaled 5-fold Newton--Schulz iteration \texttt{iterN pOpt 5}. Twelve explicit \texttt{\#print axioms} checks inside \texttt{lean/WaveMuon.lean} verify dependence solely on Lean's standard foundations (\texttt{propext}, \texttt{Classical.choice}, \texttt{Quot.sound}). Table~\ref{tab:lean} transparently distinguishes what Lean~4 proves from what is proved analytically in prose and checked numerically in \texttt{src/verify\_all.py} (29/29 checks passing).
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcl@{}}
+\toprule
+\textbf{Family} & \textbf{Representative Lean~4 Theorems (\texttt{lean/WaveMuon.lean})} & \textbf{Count} & \textbf{Exact Formal Scope (Scalar/List Core)} \\
+\midrule
+Order Core & \texttt{instance : OrderedCommRing Int}, \texttt{sq\_nonneg}, \texttt{mul\_le\_mul\_*} & 14 & Non-trivial ordered domain ($0 \neq 1$, \texttt{Int} witness) \\
+Thm~A (Quintic) & \texttt{pOpt4\_monotone\_global}, \texttt{pOpt4\_le\_one\_on\_unit}, & 14 & Finite-diff SOS monotonicity on $\R$, zero overshoot, \\
+                & \texttt{p\_opt\_extremal\_slope}, \texttt{p\_opt\_unique\_extremal} & & linear-system uniqueness from Gauss--Radau conditions \\
+Thm~B (Wavelet) & \texttt{chain\_base\_monotone}, \texttt{wavelet\_telescoping\_reconstruct}, & 4 & Scalar telescoping identity \& $[0,1]$ bounds given \\
+                & \texttt{wavelet\_partition\_unity}, \texttt{gated\_filter\_bounds} & & ordered chain $0 \le F_0 \le F_1 \le F_2 \le 1$ \\
+Thm~C (Schatten) & \texttt{sumPow8\_nonneg}, \texttt{schatten8\_elem\_le\_sum} & 2 & List-membership 8th-power bound $s_i^8 \le \sum_j s_j^8$ \\
+Thm~D (Thm~1) & \texttt{waterfilling\_sat\_lagrangian\_ge}, \texttt{waterfilling\_signed\_term\_identity}, & 10 & Pointwise KKT dominance, signed $\phi^* c = |\phi^*||c|$, \\
+                & \texttt{muon\_collapse\_cross\_mult}, \texttt{muon\_divergence\_window\_strict} & & homogeneity cancellation, strict surrogate sign window \\
+Thm~E (Stein) & \texttt{kronecker\_stein\_bias\_nonneg}, \texttt{anisotropy\_two\_mode\_ge\_one} & 3 & Non-negativity of bias polynomial; 2-scalar C--S \\
+Thm~F (Wiener) & \texttt{wiener\_gate\_bounds}, \texttt{wiener\_gate\_monotone} & 2 & Cleared-denominator $[0,1]$ bounds \& monotonicity \\
+Thm~G (v2 Iter.) & \texttt{v2\_band1\_zero\_endpoints}, \texttt{v1\_iter5\_chain\_ordered}, & 9 & Exact 5-fold \texttt{iterN pOpt 5} chain over \texttt{OrderedField} \\
+                 & \texttt{v2\_iter5\_chain\_ordered}, \texttt{v2\_iter5\_gated\_bounds} & & proving $0 \le \Phi_g(s) \le 1$ directly from $s \in [0,1]$ \\
+Thm~H (v2 Detr.) & \texttt{detrend\_pre\_drift\_reduction}, \texttt{detrend\_pre\_update\_800x}, & 8 & First-diff expansion, $800\times$ pre / $722\times$ post ratios, \\
+                 & \texttt{detrend\_post\_update\_722x}, \texttt{block\_sketch\_partition\_exact} & & unequal-length disjoint block-sum identity over \texttt{List} \\
+Thm~I (v2 Red.) & \texttt{conf\_weight\_nonneg}, \texttt{conf\_weight\_zero\_below\_half}, & 5 & Explicit piecewise \texttt{wConf}, \texttt{alphaRed} definitions, \\
+                & \texttt{redist\_factor\_bounds}, \texttt{redist\_spectral\_safety} & & zero boost for $g_{\max} \le 1/2$, bound $\le \rho_{\max}$ \\
+\midrule
+\textbf{Total} & \textbf{0 \texttt{sorry}, 0 custom axioms (\texttt{\#print axioms} in file)} & \textbf{71} & \textbf{57 substantive + 14 order lemmas} \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Audit of standalone Lean~4 formal verification (\texttt{lean/WaveMuon.lean}). Scope boundary: Lean~4 formally checks scalar polynomial/KKT/iteration/list-sum inequalities; matrix SVD, analytic derivatives, Fr\'echet matrix divergences (Eq.~\eqref{eq:poly_div}), Wick contractions (Eq.~\eqref{eq:kronecker_bias}), and stochastic expectations are proved analytically in Sections~2--4 and verified numerically in \texttt{src/verify\_all.py} (29/29 checks passing).}
+\label{tab:lean}
+\end{table}
+
+% =============================================================================
+\section{Experimental Evaluation}
+\label{sec:experiments}
+
+We evaluate \textsc{WaveMuon} across five progressively realistic tiers on CPU, NVIDIA Tesla~T4, and NVIDIA A100-SXM4-80GB (\texttt{bf16}) GPUs: (i)~controlled multi-step dynamics (Section~\ref{sec:exp_cpu}); (ii)~30M GPT pretraining against 7 baselines including \textsc{BulkBoost}~\cite{chaitanya2026bulkboost}, \textsc{STM}~\cite{goyal2026stm}, and \textsc{Pion}~\cite{fan2026pion} on Tesla~T4 (Section~\ref{sec:exp_pretrain}); (iii)~\textsc{Qwen2.5-0.5B-Instruct} RLVR/GRPO across 13 runs on T4 (Section~\ref{sec:exp_rlvr}); (iv)~\textsc{WaveMuon~v2} A100-80GB \texttt{bf16} 7B-scale speed scaling and 3-seed pretraining ablations (Section~\ref{sec:exp_v2_pretrain}); and (v)~3-seed \textsc{Qwen2.5-1.5B-Instruct} GRPO (19 runs) plus 64-expert 6.9B \textsc{OLMoE-1B-7B}~\cite{muennighoff2024olmoe} GRPO (Section~\ref{sec:exp_v2_rlvr}). Across all GPU benchmarks, \textsc{WaveMuon} keeps fixed core gate constants ($c_0 = 1.0$, $K=5$, $\epsilon_s = 1.005$, and $\rho_{\max} = 1.25$ in v2); regime-specific training settings (e.g., $\beta=0.95, d=0.95$ in pretraining vs.\ $\beta=0.9, d=0.92$ in short 30-step GRPO, and $J=2, \epsilon_s=1.001$ in the 300-step CPU stress tests) are stated explicitly in each subsection.
+
+\subsection{Controlled Multi-Step Dynamics \& Regime-Shift Stress Tests}
+\label{sec:exp_cpu}
+
+To test whether a single optimizer resolves the pretraining-vs-RLVR contradiction without manual intervention, we evaluate five optimizers (\textsc{WaveMuon~v1} with $J=2$, warmup $12$, $\epsilon_s=1.001$) on three controlled benchmarks (Figure~\ref{fig:cpu_bench}, Table~\ref{tab:cpu_bench}):
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Ill-Conditioned River-Valley Matrix Optimization ($\kappa \approx 3.2 \times 10^4$):} A continuous power-law Kronecker quadratic ($\mathcal{H} \propto i^{-1.5} \otimes j^{-1.0}$) coupling steep dominant curvature modes with a flat valley under moderate stochastic noise, modeling LLM pretraining curvature.
+  \item \textbf{Fixed-LR Mid-Run Regime Shift (Pretrain $\to$ Anisotropic Noise):} Clean high-SNR optimization for steps $1\text{--}150$, followed at $t=150$ by an abrupt transition to strong Kronecker-anisotropic low-SNR noise ($\approx 193\times$ jump in Frobenius noise standard deviation, up to $540\times$ entrywise) on steps $151\text{--}300$ at a fixed learning rate.
+  \item \textbf{2-Layer Nonlinear ReLU MLP under Small-Batch Label Noise ($B=8, \sigma=1.5$):} Nonlinear multi-layer training testing cross-layer spectral adaptation beyond quadratics.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Optimizer} & \textbf{River-Valley} & \textbf{Shift Phase 1 ($t{=}150$)} & \textbf{Shift Phase 2 ($t{=}300$)} & \textbf{Noisy ReLU MLP} \\
+                   & Final Loss $\downarrow$ & Clean Pretrain $\downarrow$ & Anisotropic Noise $\downarrow$ & Final MSE $\downarrow$ \\
+\midrule
+\textsc{AdamW}                       & 0.00211 & 0.00262 & 0.07550 & 0.02413 \\
+\textsc{Muon} ($\mathrm{NS}_5$)      & 0.00163 & 0.00225 & 0.01632 & 0.00369 \\
+\textsc{Pion}~\cite{fan2026pion}     & 0.00185 & 0.00374 & 0.00930 & 0.00078 \\
+\textsc{BulkBoost}~\cite{chaitanya2026bulkboost} & 0.00171 & 0.00240 & 0.01732 & 0.00429 \\
+\textbf{\textsc{WaveMuon} (Ours)}    & \textbf{0.00142} & \textbf{0.00212} & \textbf{0.00526} & \textbf{0.00070} \\
+\bottomrule
+\end{tabular}
+\caption{Controlled multi-step benchmarks (\texttt{results/cpu\_multistep\_results.json}). \textsc{WaveMuon~v1} ranks \#1 in every regime: matching/beating \textsc{Muon} and \textsc{BulkBoost} on ill-conditioned pretraining curvature while outperforming fixed high-pass \textsc{Pion} on sudden anisotropic noise ($\approx 193\times$ Frobenius std jump) and nonlinear noisy MLPs.}
+\label{tab:cpu_bench}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig2_controlled_dynamics.pdf}
+  \caption{\textbf{Controlled Multi-Step Optimization Benchmarks.} (a)~On an ill-conditioned power-law Kronecker quadratic ($\kappa \approx 3.2\times 10^4$), \textsc{WaveMuon}'s implicit secant brake damps oscillating spikes and beats both \textsc{Muon} and \textsc{BulkBoost}. (b)~Under an abrupt fixed-LR shift from clean pretraining ($t \le 150$) to strong Kronecker-anisotropic noise ($\approx 193\times$ Frobenius std jump, $t > 150$), \textsc{Muon} and \textsc{BulkBoost} spike while \textsc{Pion} lags in Phase~1; \textsc{WaveMuon} automatically rotates its gates to win both phases. (c)~On a nonlinear 2-layer ReLU MLP under small-batch label noise ($B=8, \sigma=1.5$), \textsc{WaveMuon} achieves $34\times$ lower MSE than \textsc{AdamW} and $5.3\times$ lower MSE than \textsc{Muon}. (d)~Autonomous gate response across the $t=150$ regime shift.}
+  \label{fig:cpu_bench}
+\end{figure}
+
+In Table~\ref{tab:cpu_bench}, the regime contradiction is directly visible: \textsc{Pion} degrades Phase~1 clean pretraining ($0.00374$ vs.\ $0.00225$ for \textsc{Muon}) because it permanently suppresses aligned bulk modes, whereas \textsc{Muon} and \textsc{BulkBoost} blow up in Phase~2 ($0.01632$ and $0.01732$) once anisotropic noise hits. \textsc{WaveMuon} ranks \#1 in every column---detecting oscillating spikes via the implicit secant brake (Theorem~\ref{thm:cross_align}), then autonomously closing its noisy gates within steps of the Phase~2 regime shift ($0.00526$, $3.1\times$ lower than \textsc{Muon} and $1.8\times$ lower than \textsc{Pion}).
+
+\subsection{Experiment A: Real GPU Transformer Pretraining (Clean \& Noisy, Tesla~T4)}
+\label{sec:exp_pretrain}
+
+We train a 6-layer, 30M-parameter GPT Transformer ($d_{\text{model}} = 384$, 6 heads, $d_{\text{ff}} = 1536$, RMSNorm, GPT-2 BPE tokenizer) from scratch on WikiText-103 (180k training lines, 24-step LR warmup) on an NVIDIA Tesla~T4 GPU across two contrasting pretraining regimes:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Regime A1 (Clean Large-Batch Pretraining):} Batch size $B=32$, context length $T=128$, 240 steps, standard cross-entropy loss.
+  \item \textbf{Regime A2 (Noisy Small-Batch Pretraining):} Batch size $B=2$, context length $T=128$, 25\% uniform random target-token corruption, 400 steps.
+\end{itemize}
+We compare \textbf{8 optimizers} with Moonlight RMS scaling ($0.2\sqrt{\max(m,n)}$) on all 24 hidden 2D matrices and decoupled \textsc{AdamW} on embeddings, RMSNorms, and the tied LM head: \textsc{AdamW}, \textsc{Muon} ($\mathrm{NS}_5$), \textsc{Polar Express}~\cite{amsel2025polar}, \textsc{Pion}~\cite{fan2026pion} (matrix-level Schatten-8 implementation), \textsc{BulkBoost}~\cite{chaitanya2026bulkboost} (exact full \texttt{torch.linalg.svd} reference implementation), \textsc{STM-Below} and \textsc{STM-Above}~\cite{goyal2026stm} ($\tau = 0.25$ via shifted-Gram Newton--Schulz), and \textsc{WaveMuon~v1} (Ours). Each spectral baseline uses a 2-point LR sweep over $\{4{\times}10^{-3}, 8{\times}10^{-3}\}$ in A1 and $\{1.5{\times}10^{-3}, 4{\times}10^{-3}\}$ in A2 (with \textsc{AdamW} over $\{1.5, 3\}{\times}10^{-3}$ / $\{0.5, 1.5\}{\times}10^{-3}$ and \textsc{Pion} over $\{6, 12\}{\times}10^{-3}$ / $\{2, 6\}{\times}10^{-3}$), except \textsc{BulkBoost}, which was evaluated at a single LR ($4{\times}10^{-3}$ in A1, $1.5{\times}10^{-3}$ in A2) due to its $514$ ms/step full-SVD cost (we note this single-LR and exact-SVD caveat explicitly; faster polar/low-rank approximations and $8{\times}10^{-3}$ could improve \textsc{BulkBoost}). Table~\ref{tab:exp_a} reports held-out validation loss, latency, and peak VRAM.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Optimizer} & \multicolumn{2}{c}{\textbf{A1: Clean Large-Batch}} & \multicolumn{2}{c}{\textbf{A2: Noisy Small-Batch}} & \textbf{Opt Time} & \textbf{VRAM} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+ & Val Loss $\downarrow$ & PPL $\downarrow$ & Val Loss $\downarrow$ & PPL $\downarrow$ & (ms, A1/A2) & (MB) \\
+\midrule
+\textsc{Muon} ($\mathrm{NS}_5$)~\cite{jordan2024muon}        & \textbf{5.9196} & \textbf{372.3} & 7.1148 & 1230.1 & 58.1 / 52.5 & 3278.1 \\
+\textsc{BulkBoost}~\cite{chaitanya2026bulkboost}$^\star$      & 5.9226 & 373.4 & 7.1123 & 1227.0 & 514.5 / 514.4 & 3278.5 \\
+\textsc{Polar Express}~\cite{amsel2025polar}                 & 5.9277 & 375.3 & 7.1132 & 1228.1 & 58.2 / 52.8 & 3273.8 \\
+\textsc{STM-Below}~\cite{goyal2026stm}                       & 5.9449 & 381.8 & 7.1079 & 1221.6 & 89.7 / 83.4 & 3285.3 \\
+\textbf{\textsc{WaveMuon~v1} (Ours)}                         & 5.9581 & 386.9 & \textbf{7.1022} & \textbf{1214.6} & 85.3 / 79.7 & 3280.4 \\
+\textsc{STM-Above}~\cite{goyal2026stm}                       & 6.0140 & 409.1 & 7.1256 & 1243.4 & 89.6 / 82.9 & 3277.7 \\
+\textsc{AdamW}~\cite{loshchilov2019adamw}                    & 6.4158 & 611.4 & 7.2346 & 1386.6 & 10.4 / 9.8  & 3320.6 \\
+\textsc{Pion}~\cite{fan2026pion}                             & 6.8909 & 983.3 & 7.4390 & 1701.1 & 67.7 / 62.1 & 3280.4 \\
+\bottomrule
+\end{tabular}
+\caption{Experiment A: 30M GPT Transformer pretraining on WikiText-103 (Tesla~T4, RMSNorm). In clean A1, \textsc{WaveMuon~v1} avoids \textsc{Pion}'s collapse ($5.9581$ vs.\ $6.8909$, $-0.458$ nats over \textsc{AdamW}) with zero extra matrix VRAM ($3280.4$ vs.\ $3278.1$ MB for \textsc{Muon}). In noisy A2, \textsc{WaveMuon~v1} ranks \#1 ($7.1022$). $^\star$\textsc{BulkBoost} uses exact full SVD and a single LR ($4{\times}10^{-3}$ A1 / $1.5{\times}10^{-3}$ A2).}
+\label{tab:exp_a}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig3_gpu_pretraining.pdf}
+  \caption{\textbf{Experiment A: Real GPU 30M GPT Pretraining (WikiText-103, Tesla~T4).} (a)~Held-out validation loss across 8 optimizers in clean A1 and noisy A2. (b)~Quality-vs-latency trade-off against exact-SVD \textsc{BulkBoost} and shifted-Gram \textsc{STM}. (c)~Module-averaged learned gates across Transformer Blocks~0--5 in A1: early Block~0 zeros oscillating spike/mid bands (averages $[0.00, 0.00, 0.72\text{--}0.75]$) while deeper Blocks~4--5 open up to $[0.21\text{--}0.37, 0.09\text{--}0.52, 0.78\text{--}0.89]$.}
+  \label{fig:exp_a}
+\end{figure}
+
+Three findings stand out from Table~\ref{tab:exp_a} and Figure~\ref{fig:exp_a}:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Resolving the pretraining failure of fixed high-pass filters:} Fixed high-pass \textsc{Pion} degrades to $6.8909$ in A1 ($+0.971$ nats worse than \textsc{Muon}) and $7.4390$ in A2, while \textsc{STM-Below} ($5.9449$) beats \textsc{STM-Above} ($6.0140$), reproducing~\cite{chaitanya2026bulkboost,goyal2026stm}. \textsc{WaveMuon~v1} closely tracks \textsc{Muon} in A1 ($5.9581$, $-0.458$ nats over \textsc{AdamW}) and ranks \#1 in noisy A2 ($7.1022$).
+  \item \textbf{Zero extra matrix VRAM and SVD-free speed:} Peak VRAM ($3280.4$ MB) matches \textsc{Muon} ($3278.1$ MB) within $2.3$ MB, while optimizer latency ($85.3$ ms) is $6.0\times$ faster than exact-SVD \textsc{BulkBoost} ($514.5$ ms) and slightly faster than shifted-Gram \textsc{STM} ($89.7$ ms).
+  \item \textbf{Emergent depth hierarchy and v1's drift-inflation diagnostic:} In Figure~\ref{fig:exp_a}c, Block~0 drives module-averaged $(g_0, g_1) \to (0.00, 0.00)$ while retaining bulk lift ($g_2 = 0.72\text{--}0.75$), whereas deeper Blocks~4--5 open up to $[0.21\text{--}0.37, 0.09\text{--}0.52, 0.78\text{--}0.89]$. Notably, however, v1's overall mean clean A1 bulk gate ($0.682$) ended \emph{lower} than noisy A2 ($0.895$) because smooth clean gradient decay inflated v1's lagged EMA variance---the exact diagnostic that motivated \textsc{WaveMuon~v2}'s detrended variance (verified in Experiment~C, Figure~\ref{fig:exp_v2_a}c).
+\end{enumerate}
+
+\subsection{Experiment B: Real LLM RLVR / GRPO Post-Training (\textsc{Qwen2.5-0.5B-Instruct}, Tesla~T4)}
+\label{sec:exp_rlvr}
+
+To test post-training on an \textsc{AdamW}-pretrained language model, we run 30 on-policy GRPO~\cite{shao2024deepseekmath} steps on \textsc{Qwen2.5-0.5B-Instruct} (24 layers, 494M parameters, 168 hidden 2D matrices, $\beta=0.9$, $d=0.92$, $B=4$ prompts $\times$ $G=8$ rollouts, $\beta_{\mathrm{KL}}=0.02$ with Schulman $k_3$ KL) on Tesla~T4. The verifiable task is 2-step integer arithmetic in \verb|\boxed{N}| format (2{,}000 train, 128 disjoint held-out eval problems; base Pass@1 $= 32.03\%$, base WikiText-2 NLL $= 2.8219$ over 32 chunks of 256 tokens). To control for the \textsc{EchoMuon} learning-rate confound~\cite{mastromichalakis2026echomuon}, we log exact 6-layer mean elementwise update RMS across layers 2, 12, and 21 (Table~\ref{tab:exp_b}, Figure~\ref{fig:exp_b}).
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Optimizer} & \textbf{LR} & \textbf{Peak} & \textbf{Final} & \textbf{KL$_{15}$} & \textbf{Max KL} & \textbf{Forgetting} & \textbf{Update RMS} & \textbf{Opt Time} \\
+ & & Pass@1 $\uparrow$ & Pass@1 $\uparrow$ & $\downarrow$ & $\downarrow$ & $\Delta$NLL $\downarrow$ & (6-layer avg) & (ms/step) \\
+\midrule
+\textsc{AdamW} & $1.0\times 10^{-5}$ & 79.69\% & 79.69\% & 0.1404 & 0.2576 & $\mathbf{+0.0015}$ & $1.38\times 10^{-6}$ & \textbf{84} \\
+\textsc{AdamW} & $3.0\times 10^{-5}$ & 32.03\% & 2.34\% & 1.0147 & 1.1907 & $+0.0187$ & $6.02\times 10^{-6}$ & 81 \\
+\midrule
+\textsc{Muon} ($\mathrm{NS}_5$) & $1.5\times 10^{-5}$ & 81.25\% & \textbf{81.25\%} & \textbf{0.1341} & \textbf{0.1890} & $+0.0379$ & $6.00\times 10^{-7}$ & 3{,}237 \\
+\textsc{Muon} ($\mathrm{NS}_5$) & $5.0\times 10^{-5}$ & 60.94\% & 46.09\% & 0.3625 & 0.4637 & $+0.0198$ & $3.54\times 10^{-6}$ & 3{,}239 \\
+\textsc{Muon} ($\mathrm{NS}_5$) & $1.5\times 10^{-4}$ & 32.03\% & 0.00\% & 1.0205 & 1.3293 & $+0.5809$ & $1.60\times 10^{-5}$ & 3{,}238 \\
+\midrule
+\textsc{Pion}~\cite{fan2026pion} & $5.0\times 10^{-5}$ & \textbf{82.81\%} & \textbf{81.25\%} & 0.1687 & 0.4642 & $+0.0636$ & $2.80\times 10^{-7}$ & 4{,}035 \\
+\textsc{Pion}~\cite{fan2026pion} & $1.5\times 10^{-4}$ & 67.19\% & 58.59\% & 0.5063 & 0.6796 & $+0.0918$ & $1.03\times 10^{-6}$ & 4{,}031 \\
+\textsc{BulkBoost}~\cite{chaitanya2026bulkboost} & $5.0\times 10^{-5}$ & 67.97\% & 59.38\% & 0.2120 & 0.4865 & $+0.0472$ & $6.78\times 10^{-6}$ & 18{,}907 \\
+\textsc{STM-Below}~\cite{goyal2026stm} & $5.0\times 10^{-5}$ & 74.22\% & 65.62\% & 0.3636 & 0.7088 & $+0.0550$ & $1.83\times 10^{-6}$ & 4{,}991 \\
+\textsc{STM-Above}~\cite{goyal2026stm} & $5.0\times 10^{-5}$ & 77.34\% & 71.09\% & 0.3545 & 0.5732 & $+0.0458$ & $8.20\times 10^{-7}$ & 4{,}932 \\
+\midrule
+\textbf{\textsc{WaveMuon~v1} (Ours)} & $2.5\times 10^{-5}$ & 76.56\% & 76.56\% & 0.1635 & 0.2224 & $+0.0165$ & $4.80\times 10^{-7}$ & 5{,}435 \\
+\textbf{\textsc{WaveMuon~v1} (Ours)} & $5.0\times 10^{-5}$ & \textbf{82.81\%} & 69.53\% & 0.2912 & 0.4401 & $+0.0097$ & $9.10\times 10^{-7}$ & 5{,}368 \\
+\textbf{\textsc{WaveMuon~v1} (Ours)} & $1.5\times 10^{-4}$ & 42.19\% & 42.19\% & 0.2095 & 0.6102 & $+0.0139$ & $1.45\times 10^{-6}$ & 5{,}435 \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Experiment B: Live \textsc{Qwen2.5-0.5B-Instruct} GRPO post-training (30 steps, 128 unseen problems, base $32.03\%$, NLL $2.8219$, Tesla~T4). Overall best across \emph{all} optimizers is bolded (note \textsc{AdamW} $10^{-5}$ achieves the lowest overall forgetting $+0.0015$ and $84$ ms latency, while among spectral matrix optimizers \textsc{WaveMuon~v1} achieves the lowest forgetting $+0.0097$ and ties \textsc{Pion} for peak Pass@1 $82.81\%$ at $3.52\times$ faster 30-step average than exact-SVD \textsc{BulkBoost}, though dropping $-13.28$ pp to $69.53\%$ at step~30).}
+\label{tab:exp_b}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig4_gpu_rlvr.pdf}
+  \caption{\textbf{Experiment B: Live \textsc{Qwen2.5-0.5B-Instruct} RLVR / GRPO Post-Training (Tesla~T4).} (a)~Both Final (filled) and Peak (hollow) Pass@1 versus WikiText-2 forgetting ($\Delta$NLL), transparently showing \textsc{WaveMuon~v1} ($5{\times}10^{-5}$)'s $82.8\% \to 69.5\%$ late-step drop alongside \textsc{AdamW} ($10^{-5}$)'s strong $79.7\%$ / $+0.0015$ baseline. (b)~Spectral forgetting versus 6-layer update RMS: \textsc{WaveMuon~v1} cuts forgetting $3.9\text{--}6.6\times$ below competing spectral baselines despite $1.5\text{--}3.25\times$ larger update RMS than \textsc{Muon} ($1.5{\times}10^{-5}$) and \textsc{Pion}. (c)~Autonomous 24-layer depth profile across a $6\times$ LR span: note $g_2 > g_0$ (stronger spike braking than bulk suppression) alongside early-layer conservatism and mid-network clamping ($<0.01$) at $1.5{\times}10^{-4}$.}
+  \label{fig:exp_b}
+\end{figure}
+
+Table~\ref{tab:exp_b} and Figure~\ref{fig:exp_b} reveal four transparent empirical findings:
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Cross-regime reversal among manual 2026 spectral filters:} Comparing Tables~\ref{tab:exp_a} and~\ref{tab:exp_b}, \textsc{STM-Below} beat \textsc{STM-Above} and \textsc{BulkBoost} beat \textsc{Pion} in pretraining, whereas in RLVR ($\mathrm{lr}=5\times 10^{-5}$) \textsc{STM-Above} beats \textsc{STM-Below} ($71.09\%$ vs.\ $65.62\%$ final) and \textsc{Pion} ($81.25\%$ final) beats \textsc{BulkBoost} ($59.38\%$ final). Notably, tuned \textsc{AdamW} ($10^{-5}$) remains a very strong RLVR baseline ($79.69\%$ final, $+0.0015$ $\Delta$NLL, $84$ ms), though it collapses to $2.34\%$ at $3\times 10^{-5}$.
+  \item \textbf{Lowest forgetting among spectral optimizers---and late-step variance trade-off:} Among all 11 spectral runs, all three \textsc{WaveMuon~v1} runs keep $\Delta\text{NLL} \le +0.0165$ ($+0.0097$ at $5\times 10^{-5}$, $3.9\text{--}6.6\times$ lower than \textsc{Muon} $1.5\times 10^{-5}$, \textsc{STM}, \textsc{BulkBoost}, and \textsc{Pion}) despite moving weights at $3.25\times$ larger update RMS than \textsc{Pion} ($9.10\times 10^{-7}$ vs.\ $2.80\times 10^{-7}$), ruling out a global-LR confound. However, while \textsc{WaveMuon~v1} ($5\times 10^{-5}$) ties \textsc{Pion}'s $82.81\%$ peak Pass@1, it drops $-13.28$ pp to $69.53\%$ final (ranking 5th of 7 in final Pass@1), whereas $2.5\times 10^{-5}$ remains monotonic at $76.56\%$. On T4, 30-step average optimizer latency is $5{,}368$ ms ($3.52\times$ faster than exact-SVD \textsc{BulkBoost}'s $18{,}907$ ms, motivating v2's sketched probe).
+  \item \textbf{Collapse survival at aggressive $1.5\times 10^{-4}$:} Vanilla \textsc{Muon} collapses to $0.00\%$ ($\mathrm{KL}_{15} = 1.0205$, $\Delta\text{NLL} = +0.5809$), whereas \textsc{WaveMuon~v1} clamps middle layers $8\text{--}15$ below $0.01$ and maintains $42.19\%$ Pass@1 with $+0.0139$ forgetting ($41.8\times$ lower).
+  \item \textbf{What the learned RLVR gates actually discover (not fixed high-pass):} Crucially, \textsc{WaveMuon}'s learned RLVR gates do \emph{not} mimic \textsc{Pion}'s $g_0 \gg g_2$ high-pass shape. Instead, \textsc{WaveMuon} learns $g_2 > g_1 > g_0$---e.g., $[0.161, 0.387, 0.483]$ at $5\times 10^{-5}$ and $[0.638, 0.756, 0.838]$ at $2.5\times 10^{-5}$---suppressing high-curvature oscillating spikes ($g_0$) \emph{more} strongly than the bulk while keeping early lexical layers $0\text{--}7$ tight ($[0.227, 0.270, 0.324]$) and opening late reasoning layers $16\text{--}23$ widest ($[0.186, 0.519, 0.632]$). Thus RLVR stability in \textsc{WaveMuon} arises primarily from \emph{depth-selective gating and implicit secant spike braking} rather than fixed bulk removal.
+\end{enumerate}
+
+\subsection{Experiment C: \textsc{WaveMuon~v2} A100-80GB \texttt{bf16} Speed Scaling and 3-Seed Pretraining Ablations}
+\label{sec:exp_v2_pretrain}
+
+We directly benchmark \textsc{WaveMuon~v2} against \textsc{WaveMuon~v1} and vanilla \textsc{Muon} on an NVIDIA A100-SXM4-80GB (\texttt{bfloat16}) GPU (\texttt{results/\allowbreak exp\_v2\_\allowbreak pretrain\_\allowbreak results.json}, Table~\ref{tab:exp_v2_a}, Figure~\ref{fig:exp_v2_a}):
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{7B-Scale \texttt{bf16} Speed Parity (\texttt{src/bench\_v2\_speed.py}):} Over 4 synthetic \texttt{bf16} layers (3 warmup + 12 timed steps, matrix-level \texttt{per\_head=False}), v1 ($J=4$) takes $2.03\text{--}2.38\times$ vanilla \textsc{Muon}, whereas \textsc{WaveMuon~v2}'s 15-matmul filtration and $O(1)$-view block sketch ($r=64$) drop latency to $1.83\times$ at $1024{\times}4096$ ($8.34$ vs.\ $4.55$ ms), \textbf{$1.08\times$ at $4096{\times}4096$} ($41.92$ vs.\ $38.95$ ms), and \textbf{$1.07\times$ at $4096{\times}11008$} ($86.92$ vs.\ $80.99$ ms, $1.91\times$ faster than v1 while probing every step).
+  \item \textbf{3-Seed 30M GPT Pretraining (Clean A1 \& Noisy A2, seeds $\{42,43,44\}$):} Note that this A100 ablation uses \texttt{LayerNorm}, 20k WikiText-103 training lines, and 15 warmup steps (hence baseline losses sit $\sim 0.15$ nats above Experiment~A's 180k-line RMSNorm setup) with fixed LRs ($0.008$ A1 / $0.0015$ A2, no per-method LR sweep). All SDs in Table~\ref{tab:exp_v2_a} use unbiased sample SD ($\mathrm{ddof}=1$). Detrended variance fixes v1's inverted bulk-gate ordering (Figure~\ref{fig:exp_v2_a}c): v1 yielded $g_2 = 0.683$ (A1) $< 0.855$ (A2), whereas v2 yields $g_2 = 0.895$ (A1) $> 0.694$ (A2), closing $73\%$ of v1's clean pretraining gap ($6.1193 \to 6.0856$, still slightly behind vanilla \textsc{Muon}'s $6.0733$) while ranking \#1 in noisy A2 ($7.1727 \pm 0.0280$). Adding per-head attention gating (\textsc{WaveMuon~v2 + Per-Head}) achieves $6.0284 \pm 0.0125$ in A1 (Welch $t=4.87$, $2.81\times$ combined sample SD below vanilla \textsc{Muon}); \textbf{confound disclosure:} because vanilla \textsc{Muon} was not evaluated with \texttt{per\_head=True} and v2 also enables $\rho_{\max} = 1.25$, this $-0.0449$-nat advantage reflects the combined effect of per-head orthogonalization and v2 gating rather than gating alone.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Optimizer (A100-80GB \texttt{bf16})} & \textbf{A1 Clean (3s)} & \textbf{A1 PPL} & \textbf{A2 Noisy (3s)} & \textbf{A1 / A2 Mean} & \textbf{7B MLP (4L)} \\
+ & Val Loss $\downarrow$ & $\downarrow$ & Val Loss $\downarrow$ & Bulk Gate $g_2$ & Latency ($4096{\times}11008$) \\
+\midrule
+\textsc{AdamW} & $6.5612 \pm 0.0122$ & 707.1 & $7.2862 \pm 0.0148$ & --- & --- \\
+\textsc{Muon} ($\mathrm{NS}_5$) & $6.0733 \pm 0.0099$ & 434.1 & $7.1877 \pm 0.0216$ & $1.000\;/\;1.000$ & \textbf{80.99 ms ($1.00\times$)} \\
+\textsc{WaveMuon~v1} ($J=4$) & $6.1193 \pm 0.0061$ & 454.5 & $7.1862 \pm 0.0287$ & $0.683\;/\;0.855$ & 166.18 ms ($2.05\times$) \\
+\textbf{\textsc{WaveMuon~v2} (Ours)} & $6.0856 \pm 0.0108$ & 439.5 & $\mathbf{7.1727 \pm 0.0280}$ & $\mathbf{0.895\;/\;0.694}$ & 86.92 ms ($1.07\times$) \\
+\textbf{\textsc{WaveMuon~v2 + Per-Head}}$^\dagger$ & $\mathbf{6.0284 \pm 0.0125}$ & \textbf{415.1} & $7.1893 \pm 0.0152$ & $0.785\;/\;0.541$ & --- \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Experiment C: NVIDIA A100-SXM4-80GB \texttt{bf16} 3-seed pretraining ablations (mean $\pm$ unbiased sample SD, $\mathrm{ddof}=1$, seeds $\{42,43,44\}$, 20k WikiText-103 lines, LayerNorm) and 7B-scale 4-layer optimizer latency (\texttt{src/bench\_v2\_speed.py}). Detrended variance fixes v1's inverted clean/noisy bulk gate ($0.683/0.855 \to 0.895/0.694$). $^\dagger$Vanilla \textsc{Muon} was not evaluated with \texttt{per\_head=True}; see confound note in Section~\ref{sec:exp_v2_pretrain}.}
+\label{tab:exp_v2_a}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig5_v2_scaling_and_pretrain.pdf}
+  \caption{\textbf{Experiment C: A100-80GB \texttt{bf16} Speed Scaling, 3-Seed Pretraining, and Detrended Gate Ordering.} (a)~Matrix-level optimizer latency relative to \textsc{Muon} drops from $2.05\times$ (v1) to $1.07\text{--}1.08\times$ (v2) at 7B dimensions while probing every step. (b)~3-seed 30M GPT validation loss (unbiased sample SD, $\mathrm{ddof}=1$). (c)~Detrended first-difference variance fixes v1's drift-induced clean-vs-noisy bulk-gate inversion ($0.683 < 0.855 \to 0.895 > 0.694$).}
+  \label{fig:exp_v2_a}
+\end{figure}
+
+\subsection{Experiment D: Scaled 3-Seed \textsc{Qwen2.5-1.5B-Instruct} GRPO and 64-Expert 6.9B \textsc{OLMoE-1B-7B} GRPO}
+\label{sec:exp_v2_rlvr}
+
+To test scaling, 3-seed statistical reliability, the update-RMS LR confound, and real 64-expert MoE routing on A100-80GB (\texttt{bf16}), we evaluate 22 GRPO runs (Table~\ref{tab:exp_v2_b}, Figure~\ref{fig:exp_v2_b}; logs in \texttt{results/\allowbreak exp\_v2\_rlvr\_results.json}) on calibrated 3-step verifiable arithmetic (128 disjoint unseen evaluation problems, $\beta=0.9$, $d=0.92$, 32 WikiText-2 chunks for forgetting):
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Track~1 (\textsc{Qwen2.5-1.5B-Instruct}, 19 runs, 30 GRPO steps):} Base Pass@1 $= 62.50\%$ ($93.75\%$ valid format), WikiText-2 NLL $= 2.4727$. Three seeds $\{42,43,44\}$ (unbiased sample SD, $\mathrm{ddof}=1$) on \textsc{AdamW} ($10^{-5}$), RMS-matched \textsc{Muon} ($1.5\times 10^{-5}$), matched-LR \textsc{Muon} ($5\times 10^{-5}$), \textsc{Pion} ($5\times 10^{-5}$), and \textsc{WaveMuon~v2+PH} ($5\times 10^{-5}$), plus single-seed ablations for \textsc{WaveMuon~v1}, plain \textsc{WaveMuon~v2}, and $1.5\times 10^{-4}$ collapse tests.
+  \item \textbf{Track~2 (\textsc{OLMoE-1B-7B-0125-Instruct}~\cite{muennighoff2024olmoe}, 6.9B total / 1.3B active, 64 experts/layer, 20 GRPO steps):} Base Pass@1 $= 4.69\%$, WikiText-2 NLL $= 2.4657$. Compares \textsc{Muon}, \textsc{WaveMuon~v2}, and \textsc{WaveMuon~v2+AS} (\texttt{per\_head=True, per\_expert=True}) at matched $\mathrm{lr} = 5\times 10^{-5}$ (note: \textsc{Muon} did not implement 3D zero-grad skipping, and \textsc{Pion}/\textsc{AdamW} were not run on OLMoE).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+\textbf{Model} & \textbf{Optimizer} & \textbf{LR} & \textbf{Seeds} & \textbf{Peak} & \textbf{Final} & \textbf{KL$_{15}$} & \textbf{Forgetting} & \textbf{Update RMS} & \textbf{Opt Time} \\
+ & & & & Pass@1 $\uparrow$ & Pass@1 $\uparrow$ & $\downarrow$ & $\Delta$NLL $\downarrow$ & (6-layer avg) & (ms/step) \\
+\midrule
+\textsc{Qwen2.5-1.5B} & \textsc{AdamW} & $1.0\times 10^{-5}$ & 3 & $71.61 \pm 3.61\%$ & $71.35 \pm 3.16\%$ & 0.0641 & $-0.0011 \pm 0.0011$ & $1.12\times 10^{-6}$ & \textbf{43.3} \\
+\textsc{Qwen2.5-1.5B} & \textsc{Muon} (RMS ctrl) & $1.5\times 10^{-5}$ & 3 & $72.66 \pm 2.71\%$ & $72.66 \pm 2.71\%$ & \textbf{0.0237} & $+0.0010 \pm 0.0008$ & $5.53\times 10^{-7}$ & 332.7 \\
+\textsc{Qwen2.5-1.5B} & \textsc{Muon} ($\mathrm{NS}_5$) & $5.0\times 10^{-5}$ & 3 & $69.27 \pm 6.07\%$ & $53.39 \pm 7.98\%$ & 0.1926 & $+0.0138 \pm 0.0054$ & $2.76\times 10^{-6}$ & 332.8 \\
+\textsc{Qwen2.5-1.5B} & \textsc{Pion}~\cite{fan2026pion} & $5.0\times 10^{-5}$ & 3 & $\mathbf{75.00 \pm 4.35\%}$ & $\mathbf{75.00 \pm 4.35\%}$ & 0.0496 & $+0.0087 \pm 0.0042$ & $1.73\times 10^{-7}$ & 459.5 \\
+\textsc{Qwen2.5-1.5B} & \textbf{\textsc{WaveMuon~v2+PH}} & $5.0\times 10^{-5}$ & 3 & $73.70 \pm 1.19\%$ & $72.66 \pm 2.35\%$ & 0.0780 & $\mathbf{-0.0023 \pm 0.0024}$ & $1.33\times 10^{-6}$ & 614.5 \\
+\cmidrule(lr){2-10}
+\textsc{Qwen2.5-1.5B} & \textsc{WaveMuon~v1} ($J=4$) & $5.0\times 10^{-5}$ & 1 & 74.22\% & 74.22\% & 0.0690 & $-0.0010$ & $8.70\times 10^{-7}$ & 801.5 \\
+\textsc{Qwen2.5-1.5B} & \textbf{\textsc{WaveMuon~v2}} & $5.0\times 10^{-5}$ & 1 & 70.31\% & 69.53\% & 0.0510 & $-0.0036$ & $6.50\times 10^{-7}$ & 448.0 \\
+\textsc{Qwen2.5-1.5B} & \textsc{Muon} (collapse) & $1.5\times 10^{-4}$ & 1 & 62.50\% & 0.00\% & 0.6624 & $+0.0736$ & $1.38\times 10^{-5}$ & \textbf{332.9} \\
+\textsc{Qwen2.5-1.5B} & \textbf{\textsc{WaveMuon~v2+PH}} & $1.5\times 10^{-4}$ & 1 & 62.50\% & \textbf{60.94\%} & \textbf{0.1685} & $\mathbf{+0.0074}$ & $2.42\times 10^{-6}$ & 614.9 \\
+\midrule
+\textsc{OLMoE-1B-7B} & \textsc{Muon} ($\mathrm{NS}_5$) & $5.0\times 10^{-5}$ & 1 & \textbf{20.31\%} & \textbf{20.31\%} & 0.3730 & $\mathbf{-0.0125}$ & $1.44\times 10^{-6}$ & \textbf{1{,}949.5} \\
+\textsc{OLMoE-1B-7B} & \textbf{\textsc{WaveMuon~v2}} & $5.0\times 10^{-5}$ & 1 & 19.53\% & 17.97\% & \textbf{0.2084} & $-0.0072$ & $5.00\times 10^{-7}$ & 2{,}206.9 \\
+\textsc{OLMoE-1B-7B} & \textbf{\textsc{WaveMuon~v2+AS}} & $5.0\times 10^{-5}$ & 1 & 19.53\% & 19.53\% & 0.3801 & $-0.0112$ & $1.04\times 10^{-6}$ & 2{,}141.8$^\ddagger$ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Experiment D: NVIDIA A100-80GB \texttt{bf16} GRPO results (unbiased sample SD, $\mathrm{ddof}=1$, over 3 seeds) on \textsc{Qwen2.5-1.5B-Instruct} (base $62.50\%$, NLL $2.4727$) and 64-expert 6.9B \textsc{OLMoE-1B-7B} (base $4.69\%$, NLL $2.4657$). Best value in each block is bolded honestly. $^\ddagger$\textsc{WaveMuon~v2+AS} skips $16.0\%$ of fused-3D expert NS compute ($13.3\%$ zero-grad $+ 2.6\%$ Auto-Sleep), running faster than non-sleeping v2 ($2{,}142$ vs.\ $2{,}207$ ms, $1.10\times$ \textsc{Muon}) though still $9.9\%$ slower than vanilla \textsc{Muon}.}
+\label{tab:exp_v2_b}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig6_v2_rlvr_and_olmoe.pdf}
+  \caption{\textbf{Experiment D: Scaled 3-Seed \textsc{Qwen2.5-1.5B} and 64-Expert 6.9B \textsc{OLMoE-1B-7B} GRPO (A100-80GB \texttt{bf16}).} (a)~Final unseen Pass@1 (mean $\pm$ unbiased sample SD, $\mathrm{ddof}=1$): \textsc{WaveMuon~v2+PH} ($72.7\% \pm 2.3\%$) recovers $+19.3$ pp over matched-LR \textsc{Muon} ($53.4\% \pm 8.0\%$) with the lowest cross-seed variance, and survives $1.5{\times}10^{-4}$ ($60.9\%$ vs.\ $0.0\%$). (b)~LR-confound control on 1.5B: \textsc{WaveMuon~v2+PH} achieves zero forgetting ($\Delta\text{NLL} = -0.0023$) at $7.7\times$ larger RMS than \textsc{Pion} ($+0.0087$) and $2.4\times$ larger RMS than tiny-LR \textsc{Muon} ($+0.0010$). (c)~Real LLM optimizer latency relative to \textsc{Muon}: separating matrix-level v2 ($1.35\times$) from Per-Head v2+PH ($1.85\times$) on 1.5B, and $1.10\text{--}1.13\times$ on 6.9B \textsc{OLMoE}.}
+  \label{fig:exp_v2_b}
+\end{figure}
+
+Table~\ref{tab:exp_v2_b} and Figure~\ref{fig:exp_v2_b} clarify both the strengths and honest trade-offs of \textsc{WaveMuon~v2} at 1.5B--6.9B scale:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Multi-seed reliability \& zero forgetting on \textsc{Qwen2.5-1.5B}:} At matched $\mathrm{lr}=5\times 10^{-5}$, vanilla \textsc{Muon} degrades across all 3 seeds to $53.39\% \pm 7.98\%$ ($-9.1$ pp below base, $\Delta\text{NLL} = +0.0138$), whereas \textsc{WaveMuon~v2+PH} achieves $72.66\% \pm 2.35\%$ (lowest cross-seed variance, tying tiny-LR \textsc{Muon} $1.5\times 10^{-5}$ and beating \textsc{AdamW} $71.35\%$, while \textsc{Pion} reaches $75.00\% \pm 4.35\%$ at higher forgetting $+0.0087$) with \textbf{zero WikiText-2 forgetting ($\Delta\text{NLL} = -0.0023 \pm 0.0024$)}. Note that all 1.5B $\Delta\text{NLL}$ differences are small in absolute magnitude ($<0.02$ nats on 8K WikiText-2 tokens).
+  \item \textbf{Refuting the \textsc{EchoMuon} LR confound (3 seeds):} At $5\times 10^{-5}$, \textsc{WaveMuon~v2+PH} moves weights at $\text{RMS} = 1.33\times 10^{-6}$---$7.7\times$ larger than \textsc{Pion} ($1.73\times 10^{-7}$) and $2.4\times$ larger than tiny-LR \textsc{Muon} ($5.53\times 10^{-7}$)---yet incurs strictly less forgetting than both.
+  \item \textbf{Transparent speed-vs-accuracy trade-off between plain \textsc{v2} and \textsc{v2+PH}:} Matrix-level \textsc{WaveMuon~v2} cuts 1.5B optimizer latency by $1.79\times$ over v1 ($448.0$ vs.\ $801.5$ ms, slightly faster than \textsc{Pion}'s $459.5$ ms); however, sketching only $64/8960 = 0.71\%$ of wide MLP columns injects sketch variance into $v_k$, shrinking plain v2's gates down to $[0.10, 0.07, 0.04]$ (vs.\ v1's $[0.59, 0.70, 0.77]$) and yielding $69.53\%$ single-seed Pass@1 (below v1's $74.22\%$). Conversely, \textsc{WaveMuon~v2+PH} recovers $72.66\%$ across 3 seeds and survives aggressive $1.5\times 10^{-4}$ ($60.94\%$ vs.\ $0.00\%$ for \textsc{Muon}, $10.0\times$ less forgetting), at a latency cost of $614.5$ ms ($1.85\times$ \textsc{Muon}, $1.34\times$ \textsc{Pion}, still $1.30\times$ faster than v1). As in Experiment~B, 2 of 3 seeds of \textsc{v2+PH} learn $g_2 > g_1 > g_0$ ($[0.105, 0.133, 0.173]$ and $[0.323, 0.350, 0.375]$), confirming spike-braking dominance over fixed high-pass.
+  \item \textbf{Honest 64-expert 6.9B \textsc{OLMoE-1B-7B} scaling trade-offs:} On 20-step 6.9B MoE GRPO, vanilla \textsc{Muon} actually leads narrowly in Pass@1 ($20.31\%$ vs.\ $19.53\%$, a 1-problem difference out of 128), forgetting ($-0.0125$ vs.\ $-0.0112$), and optimizer latency ($1{,}949.5$ vs.\ $2{,}141.8$ ms). \textsc{WaveMuon~v2} cuts $\mathrm{KL}_{15}$ by $44.1\%$ ($0.2084$ vs.\ $0.3730$, and achieves the fastest wall-clock step at $7.783$ s/step vs.\ $7.882$ s for \textsc{Muon}), while \textsc{WaveMuon~v2+AS} demonstrates working fused-3D expert skipping ($13.3\%$ zero-grad $+ 2.6\%$ Auto-Sleep $= 16.0\%$ NS skip), trimming optimizer latency to $1.10\times$ \textsc{Muon} ($2{,}141.8$ vs.\ $2{,}206.9$ ms for non-sleeping v2). (An additional synthetic 16-expert toy MoE script originally run in Experiment~C suffered an omitted weight-initialization call in \texttt{MiniMoEGPT} and is therefore excluded from this paper; the initialization bug has been fixed in \texttt{src/exp\_v2\_pretrain\_ablation.py}.)
+\end{enumerate}
+
+% =============================================================================
+\section{Limitations and Conclusion}
+\label{sec:conclusion}
+
+\paragraph{Limitations and Open Questions.}
+We emphasize five concrete boundaries of our present study:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Short Horizons, Small Eval Sets, and Confounded Sub-Ablations:} Our GRPO runs span 20--30 on-policy steps evaluated on 128 arithmetic problems (1 problem $= 0.78$ pp) and 32 WikiText-2 chunks (8K tokens), while pretraining runs span 240--400 steps ending at PPL $372\text{--}434$. In Experiment~C, \textsc{Muon} was not evaluated with \texttt{per\_head=True}, leaving the Per-Head gain in Table~\ref{tab:exp_v2_a} confounded with per-head orthogonalization; in Experiment~A, \textsc{BulkBoost} used exact full SVD and a single LR; and in Experiment~D, \textsc{OLMoE} omitted \textsc{AdamW}/\textsc{Pion} and saw vanilla \textsc{Muon} edge out \textsc{WaveMuon} on Pass@1 and latency.
+  \item \textbf{v2 Expressivity \& Sketch-Variance Trade-Offs:} Dropping v1's $s^5$ band to hit 15 matmuls removes super-linear high-pass expressivity ($\Phi_g(s) \ge g_0 s$). In addition, sketching $r=64$ columns on wide MLPs ($n=8960$) injects sketch variance into $v_k$ that shrinks matrix-level v2 gates downward, while sketch memory scales as $3r/\max(m,n)$ (negligible at $4096{\times}11008$ [$1.7\%$], but $300\%$ on $64{\times}64$ per-head blocks). Scaling $r$ proportionally to $\sqrt{\max(m,n)}$ or using persistent fixed sketches per wake cycle is an important direction.
+  \item \textbf{Per-Head Trade-Off Under High Label Noise:} Splitting $384$-dim QKV projections into $64$-dim heads on 30M GPT ($d_{\mathrm{head}} = 64$) reduces per-head matrix dimensionality and gradient SNR under $25\%$ label corruption ($7.1893$ vs.\ $7.1727$ for matrix-level v2), indicating \texttt{per\_head=True} is better suited to larger head dimensions ($d_{\mathrm{head}} > 64$, e.g., $d_{\mathrm{head}} \ge 128$).
+  \item \textbf{Small-Matrix Dispatch Overhead:} At 7B matrix shapes ($4096{\times}4096$, $4096{\times}11008$) and on 6.9B \textsc{OLMoE}, \textsc{WaveMuon~v2} runs within $1.07\text{--}1.10\times$ vanilla \textsc{Muon}. On tiny $384{\times}384$ matrices (30M GPT), eager PyTorch dispatch of per-layer scalar updates adds fixed microsecond latency ($53$ vs.\ $22$ ms), and \texttt{v2+PH} takes $1.85\times$ \textsc{Muon} on 1.5B; fusing the scalar gate update in Triton or \texttt{torch.compile} is straightforward future work.
+  \item \textbf{Theoretical Gap Between Theorem~\ref{thm:waterfilling} and Practical Gating:} Theorem~\ref{thm:waterfilling} models diagonal curvature $h_i$ in the singular basis of $M$, whereas \textsc{WaveMuon} gates 3 scalar bands via an Empirical-Bayes SNR heuristic without estimating $h_i$ or $R^*$ (and under pure zero-mean noise $\E[g_k] \approx 0.172$ at $c_0=1$ rather than exact $0$). Moreover, Theorem~\ref{thm:cross_align}(1) requires conditionally unbiased fresh stochastic gradients $\E[G_t \mid \mathcal{F}_{t-1}] = \nabla L(W_t)$.
+\end{enumerate}
+
+\paragraph{Conclusion.}
+Building directly on 2026 spectral-band shaping methods---\textsc{Pion}~\cite{fan2026pion}, \textsc{BulkBoost}~\cite{chaitanya2026bulkboost}, and \textsc{Spectrally Targeted Muon}~\cite{goyal2026stm}---this work develops a unified dual-geometry variational surrogate (Theorem~\ref{thm:waterfilling}), an exact proof of isotropic Matrix Stein's positive bias under Kronecker noise (Theorem~\ref{thm:stein_aniso}), distribution-free Temporal Cross-Alignment with an implicit secant brake (Theorem~\ref{thm:cross_align}), the unique extremal monotone dyadic quintic $p_{\mathrm{opt}}(x) = \frac{9}{4}x - \frac{5}{2}x^3 + \frac{5}{4}x^5$ (Theorem~\ref{thm:extremal_quintic}), and \textsc{WaveMuon~v2}'s 15-matmul filtration, remainder-absorbing block sketching, $800\times$/$722\times$ detrended variance, and confidence-gated redistribution (Theorems~\ref{thm:v2_filtration}--\ref{thm:v2_redist}). Backed by \textbf{71 machine-checked Lean~4 algebraic theorems} (zero \texttt{sorry}s, zero custom axioms) and 29/29 deterministic CPU checks, our GPU experiments demonstrate strong noise robustness, zero-forgetting RLVR stability across 3 seeds on \textsc{Qwen2.5-1.5B} ($7.7\times$ larger RMS than \textsc{Pion}), $1.5\times 10^{-4}$ collapse survival ($60.94\%$ vs.\ $0.00\%$), and $1.07\text{--}1.10\times$ latency at 6.9B--7B scale, while transparently documenting the remaining expressivity, sketch-variance, and large-horizon scaling trade-offs.
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

@@ -1,0 +1,2329 @@
+{
+  "gpu": "Tesla T4",
+  "A1_clean_large_batch": {
+    "adamw": {
+      "best": {
+        "opt": "adamw",
+        "lr": 0.0015,
+        "final_val_loss": 6.41581,
+        "val_ppl": 611.44,
+        "val_history": [
+          [
+            60,
+            7.04454
+          ],
+          [
+            120,
+            6.68591
+          ],
+          [
+            180,
+            6.50265
+          ],
+          [
+            240,
+            6.41581
+          ]
+        ],
+        "ms_per_step": 390.72,
+        "opt_ms_per_step": 10.43,
+        "peak_vram_mb": 3320.6,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "adamw",
+          "lr": 0.0015,
+          "final_val_loss": 6.41581,
+          "val_ppl": 611.44,
+          "val_history": [
+            [
+              60,
+              7.04454
+            ],
+            [
+              120,
+              6.68591
+            ],
+            [
+              180,
+              6.50265
+            ],
+            [
+              240,
+              6.41581
+            ]
+          ],
+          "ms_per_step": 390.72,
+          "opt_ms_per_step": 10.43,
+          "peak_vram_mb": 3320.6,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "adamw",
+          "lr": 0.003,
+          "final_val_loss": 6.65556,
+          "val_ppl": 777.09,
+          "val_history": [
+            [
+              60,
+              7.42734
+            ],
+            [
+              120,
+              7.0413
+            ],
+            [
+              180,
+              6.78274
+            ],
+            [
+              240,
+              6.65556
+            ]
+          ],
+          "ms_per_step": 407.63,
+          "opt_ms_per_step": 10.01,
+          "peak_vram_mb": 3321.5,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "muon": {
+      "best": {
+        "opt": "muon",
+        "lr": 0.008,
+        "final_val_loss": 5.91959,
+        "val_ppl": 372.26,
+        "val_history": [
+          [
+            60,
+            6.62743
+          ],
+          [
+            120,
+            6.24727
+          ],
+          [
+            180,
+            6.03636
+          ],
+          [
+            240,
+            5.91959
+          ]
+        ],
+        "ms_per_step": 464.03,
+        "opt_ms_per_step": 58.11,
+        "peak_vram_mb": 3278.1,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "muon",
+          "lr": 0.004,
+          "final_val_loss": 5.92873,
+          "val_ppl": 375.68,
+          "val_history": [
+            [
+              60,
+              6.61452
+            ],
+            [
+              120,
+              6.22747
+            ],
+            [
+              180,
+              6.03232
+            ],
+            [
+              240,
+              5.92873
+            ]
+          ],
+          "ms_per_step": 461.33,
+          "opt_ms_per_step": 57.74,
+          "peak_vram_mb": 3282.3,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "muon",
+          "lr": 0.008,
+          "final_val_loss": 5.91959,
+          "val_ppl": 372.26,
+          "val_history": [
+            [
+              60,
+              6.62743
+            ],
+            [
+              120,
+              6.24727
+            ],
+            [
+              180,
+              6.03636
+            ],
+            [
+              240,
+              5.91959
+            ]
+          ],
+          "ms_per_step": 464.03,
+          "opt_ms_per_step": 58.11,
+          "peak_vram_mb": 3278.1,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "polar_express": {
+      "best": {
+        "opt": "polar_express",
+        "lr": 0.004,
+        "final_val_loss": 5.92773,
+        "val_ppl": 375.3,
+        "val_history": [
+          [
+            60,
+            6.6192
+          ],
+          [
+            120,
+            6.22935
+          ],
+          [
+            180,
+            6.03331
+          ],
+          [
+            240,
+            5.92773
+          ]
+        ],
+        "ms_per_step": 464.42,
+        "opt_ms_per_step": 58.16,
+        "peak_vram_mb": 3273.8,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "polar_express",
+          "lr": 0.004,
+          "final_val_loss": 5.92773,
+          "val_ppl": 375.3,
+          "val_history": [
+            [
+              60,
+              6.6192
+            ],
+            [
+              120,
+              6.22935
+            ],
+            [
+              180,
+              6.03331
+            ],
+            [
+              240,
+              5.92773
+            ]
+          ],
+          "ms_per_step": 464.42,
+          "opt_ms_per_step": 58.16,
+          "peak_vram_mb": 3273.8,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "polar_express",
+          "lr": 0.008,
+          "final_val_loss": 5.92874,
+          "val_ppl": 375.68,
+          "val_history": [
+            [
+              60,
+              6.62321
+            ],
+            [
+              120,
+              6.25259
+            ],
+            [
+              180,
+              6.04255
+            ],
+            [
+              240,
+              5.92874
+            ]
+          ],
+          "ms_per_step": 464.82,
+          "opt_ms_per_step": 58.22,
+          "peak_vram_mb": 3280.4,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "pion": {
+      "best": {
+        "opt": "pion",
+        "lr": 0.012,
+        "final_val_loss": 6.89094,
+        "val_ppl": 983.33,
+        "val_history": [
+          [
+            60,
+            7.6344
+          ],
+          [
+            120,
+            7.34782
+          ],
+          [
+            180,
+            7.07266
+          ],
+          [
+            240,
+            6.89094
+          ]
+        ],
+        "ms_per_step": 471.13,
+        "opt_ms_per_step": 67.73,
+        "peak_vram_mb": 3280.4,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "pion",
+          "lr": 0.006,
+          "final_val_loss": 6.9669,
+          "val_ppl": 1060.93,
+          "val_history": [
+            [
+              60,
+              7.63847
+            ],
+            [
+              120,
+              7.39379
+            ],
+            [
+              180,
+              7.14754
+            ],
+            [
+              240,
+              6.9669
+            ]
+          ],
+          "ms_per_step": 471.87,
+          "opt_ms_per_step": 67.79,
+          "peak_vram_mb": 3280.4,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "pion",
+          "lr": 0.012,
+          "final_val_loss": 6.89094,
+          "val_ppl": 983.33,
+          "val_history": [
+            [
+              60,
+              7.6344
+            ],
+            [
+              120,
+              7.34782
+            ],
+            [
+              180,
+              7.07266
+            ],
+            [
+              240,
+              6.89094
+            ]
+          ],
+          "ms_per_step": 471.13,
+          "opt_ms_per_step": 67.73,
+          "peak_vram_mb": 3280.4,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "bulkboost": {
+      "best": {
+        "opt": "bulkboost",
+        "lr": 0.004,
+        "final_val_loss": 5.92264,
+        "val_ppl": 373.4,
+        "val_history": [
+          [
+            60,
+            6.62613
+          ],
+          [
+            120,
+            6.22426
+          ],
+          [
+            180,
+            6.03021
+          ],
+          [
+            240,
+            5.92264
+          ]
+        ],
+        "ms_per_step": 928.67,
+        "opt_ms_per_step": 514.51,
+        "peak_vram_mb": 3278.5,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "bulkboost",
+          "lr": 0.004,
+          "final_val_loss": 5.92264,
+          "val_ppl": 373.4,
+          "val_history": [
+            [
+              60,
+              6.62613
+            ],
+            [
+              120,
+              6.22426
+            ],
+            [
+              180,
+              6.03021
+            ],
+            [
+              240,
+              5.92264
+            ]
+          ],
+          "ms_per_step": 928.67,
+          "opt_ms_per_step": 514.51,
+          "peak_vram_mb": 3278.5,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "wavemuon": {
+      "best": {
+        "opt": "wavemuon",
+        "lr": 0.008,
+        "final_val_loss": 5.95807,
+        "val_ppl": 386.86,
+        "val_history": [
+          [
+            60,
+            6.60344
+          ],
+          [
+            120,
+            6.22647
+          ],
+          [
+            180,
+            6.04942
+          ],
+          [
+            240,
+            5.95807
+          ]
+        ],
+        "ms_per_step": 494.52,
+        "opt_ms_per_step": 85.34,
+        "peak_vram_mb": 3280.4,
+        "gate_history": [
+          [
+            60,
+            [
+              0.576,
+              0.339,
+              0.634
+            ]
+          ],
+          [
+            120,
+            [
+              0.462,
+              0.047,
+              0.569
+            ]
+          ],
+          [
+            180,
+            [
+              0.284,
+              0.022,
+              0.488
+            ]
+          ],
+          [
+            240,
+            [
+              0.215,
+              0.121,
+              0.682
+            ]
+          ]
+        ],
+        "layer_gates": {
+          "blocks.0.attn.qkv.weight": [
+            0.0,
+            0.0,
+            0.875
+          ],
+          "blocks.0.attn.proj.weight": [
+            0.0,
+            0.0,
+            0.575
+          ],
+          "blocks.0.mlp.fc1.weight": [
+            0.0,
+            0.0,
+            0.783
+          ],
+          "blocks.0.mlp.fc2.weight": [
+            0.0,
+            0.0,
+            0.725
+          ],
+          "blocks.1.attn.qkv.weight": [
+            0.222,
+            0.167,
+            0.255
+          ],
+          "blocks.1.attn.proj.weight": [
+            0.218,
+            0.047,
+            0.288
+          ],
+          "blocks.1.mlp.fc1.weight": [
+            0.133,
+            0.0,
+            0.683
+          ],
+          "blocks.1.mlp.fc2.weight": [
+            0.076,
+            0.0,
+            0.711
+          ],
+          "blocks.2.attn.qkv.weight": [
+            0.211,
+            0.028,
+            0.257
+          ],
+          "blocks.2.attn.proj.weight": [
+            0.257,
+            0.061,
+            0.374
+          ],
+          "blocks.2.mlp.fc1.weight": [
+            0.28,
+            0.0,
+            0.685
+          ],
+          "blocks.2.mlp.fc2.weight": [
+            0.174,
+            0.0,
+            0.745
+          ],
+          "blocks.3.attn.qkv.weight": [
+            0.256,
+            0.291,
+            0.689
+          ],
+          "blocks.3.attn.proj.weight": [
+            0.311,
+            0.222,
+            0.676
+          ],
+          "blocks.3.mlp.fc1.weight": [
+            0.346,
+            0.002,
+            0.707
+          ],
+          "blocks.3.mlp.fc2.weight": [
+            0.24,
+            0.003,
+            0.768
+          ],
+          "blocks.4.attn.qkv.weight": [
+            0.249,
+            0.412,
+            0.851
+          ],
+          "blocks.4.attn.proj.weight": [
+            0.349,
+            0.626,
+            0.867
+          ],
+          "blocks.4.mlp.fc1.weight": [
+            0.363,
+            0.089,
+            0.731
+          ],
+          "blocks.4.mlp.fc2.weight": [
+            0.313,
+            0.114,
+            0.785
+          ],
+          "blocks.5.attn.qkv.weight": [
+            0.052,
+            0.0,
+            0.898
+          ],
+          "blocks.5.attn.proj.weight": [
+            0.365,
+            0.651,
+            0.885
+          ],
+          "blocks.5.mlp.fc1.weight": [
+            0.363,
+            0.113,
+            0.754
+          ],
+          "blocks.5.mlp.fc2.weight": [
+            0.371,
+            0.068,
+            0.804
+          ]
+        }
+      },
+      "all": [
+        {
+          "opt": "wavemuon",
+          "lr": 0.004,
+          "final_val_loss": 5.95964,
+          "val_ppl": 387.47,
+          "val_history": [
+            [
+              60,
+              6.63135
+            ],
+            [
+              120,
+              6.2279
+            ],
+            [
+              180,
+              6.05122
+            ],
+            [
+              240,
+              5.95964
+            ]
+          ],
+          "ms_per_step": 495.78,
+          "opt_ms_per_step": 85.78,
+          "peak_vram_mb": 3280.4,
+          "gate_history": [
+            [
+              60,
+              [
+                0.602,
+                0.0,
+                0.75
+              ]
+            ],
+            [
+              120,
+              [
+                0.418,
+                0.0,
+                0.624
+              ]
+            ],
+            [
+              180,
+              [
+                0.254,
+                0.0,
+                0.539
+              ]
+            ],
+            [
+              240,
+              [
+                0.262,
+                0.008,
+                0.802
+              ]
+            ]
+          ],
+          "layer_gates": {
+            "blocks.0.attn.qkv.weight": [
+              0.0,
+              0.0,
+              0.912
+            ],
+            "blocks.0.attn.proj.weight": [
+              0.0,
+              0.0,
+              0.815
+            ],
+            "blocks.0.mlp.fc1.weight": [
+              0.182,
+              0.0,
+              0.873
+            ],
+            "blocks.0.mlp.fc2.weight": [
+              0.027,
+              0.0,
+              0.817
+            ],
+            "blocks.1.attn.qkv.weight": [
+              0.105,
+              0.034,
+              0.888
+            ],
+            "blocks.1.attn.proj.weight": [
+              0.045,
+              0.151,
+              0.868
+            ],
+            "blocks.1.mlp.fc1.weight": [
+              0.288,
+              0.0,
+              0.813
+            ],
+            "blocks.1.mlp.fc2.weight": [
+              0.096,
+              0.0,
+              0.799
+            ],
+            "blocks.2.attn.qkv.weight": [
+              0.237,
+              0.0,
+              0.746
+            ],
+            "blocks.2.attn.proj.weight": [
+              0.211,
+              0.0,
+              0.808
+            ],
+            "blocks.2.mlp.fc1.weight": [
+              0.33,
+              0.0,
+              0.801
+            ],
+            "blocks.2.mlp.fc2.weight": [
+              0.139,
+              0.0,
+              0.823
+            ],
+            "blocks.3.attn.qkv.weight": [
+              0.378,
+              0.0,
+              0.717
+            ],
+            "blocks.3.attn.proj.weight": [
+              0.317,
+              0.0,
+              0.775
+            ],
+            "blocks.3.mlp.fc1.weight": [
+              0.408,
+              0.0,
+              0.792
+            ],
+            "blocks.3.mlp.fc2.weight": [
+              0.238,
+              0.0,
+              0.838
+            ],
+            "blocks.4.attn.qkv.weight": [
+              0.375,
+              0.0,
+              0.66
+            ],
+            "blocks.4.attn.proj.weight": [
+              0.296,
+              0.0,
+              0.755
+            ],
+            "blocks.4.mlp.fc1.weight": [
+              0.449,
+              0.0,
+              0.79
+            ],
+            "blocks.4.mlp.fc2.weight": [
+              0.266,
+              0.0,
+              0.861
+            ],
+            "blocks.5.attn.qkv.weight": [
+              0.413,
+              0.001,
+              0.707
+            ],
+            "blocks.5.attn.proj.weight": [
+              0.443,
+              0.0,
+              0.715
+            ],
+            "blocks.5.mlp.fc1.weight": [
+              0.554,
+              0.0,
+              0.81
+            ],
+            "blocks.5.mlp.fc2.weight": [
+              0.498,
+              0.0,
+              0.862
+            ]
+          }
+        },
+        {
+          "opt": "wavemuon",
+          "lr": 0.008,
+          "final_val_loss": 5.95807,
+          "val_ppl": 386.86,
+          "val_history": [
+            [
+              60,
+              6.60344
+            ],
+            [
+              120,
+              6.22647
+            ],
+            [
+              180,
+              6.04942
+            ],
+            [
+              240,
+              5.95807
+            ]
+          ],
+          "ms_per_step": 494.52,
+          "opt_ms_per_step": 85.34,
+          "peak_vram_mb": 3280.4,
+          "gate_history": [
+            [
+              60,
+              [
+                0.576,
+                0.339,
+                0.634
+              ]
+            ],
+            [
+              120,
+              [
+                0.462,
+                0.047,
+                0.569
+              ]
+            ],
+            [
+              180,
+              [
+                0.284,
+                0.022,
+                0.488
+              ]
+            ],
+            [
+              240,
+              [
+                0.215,
+                0.121,
+                0.682
+              ]
+            ]
+          ],
+          "layer_gates": {
+            "blocks.0.attn.qkv.weight": [
+              0.0,
+              0.0,
+              0.875
+            ],
+            "blocks.0.attn.proj.weight": [
+              0.0,
+              0.0,
+              0.575
+            ],
+            "blocks.0.mlp.fc1.weight": [
+              0.0,
+              0.0,
+              0.783
+            ],
+            "blocks.0.mlp.fc2.weight": [
+              0.0,
+              0.0,
+              0.725
+            ],
+            "blocks.1.attn.qkv.weight": [
+              0.222,
+              0.167,
+              0.255
+            ],
+            "blocks.1.attn.proj.weight": [
+              0.218,
+              0.047,
+              0.288
+            ],
+            "blocks.1.mlp.fc1.weight": [
+              0.133,
+              0.0,
+              0.683
+            ],
+            "blocks.1.mlp.fc2.weight": [
+              0.076,
+              0.0,
+              0.711
+            ],
+            "blocks.2.attn.qkv.weight": [
+              0.211,
+              0.028,
+              0.257
+            ],
+            "blocks.2.attn.proj.weight": [
+              0.257,
+              0.061,
+              0.374
+            ],
+            "blocks.2.mlp.fc1.weight": [
+              0.28,
+              0.0,
+              0.685
+            ],
+            "blocks.2.mlp.fc2.weight": [
+              0.174,
+              0.0,
+              0.745
+            ],
+            "blocks.3.attn.qkv.weight": [
+              0.256,
+              0.291,
+              0.689
+            ],
+            "blocks.3.attn.proj.weight": [
+              0.311,
+              0.222,
+              0.676
+            ],
+            "blocks.3.mlp.fc1.weight": [
+              0.346,
+              0.002,
+              0.707
+            ],
+            "blocks.3.mlp.fc2.weight": [
+              0.24,
+              0.003,
+              0.768
+            ],
+            "blocks.4.attn.qkv.weight": [
+              0.249,
+              0.412,
+              0.851
+            ],
+            "blocks.4.attn.proj.weight": [
+              0.349,
+              0.626,
+              0.867
+            ],
+            "blocks.4.mlp.fc1.weight": [
+              0.363,
+              0.089,
+              0.731
+            ],
+            "blocks.4.mlp.fc2.weight": [
+              0.313,
+              0.114,
+              0.785
+            ],
+            "blocks.5.attn.qkv.weight": [
+              0.052,
+              0.0,
+              0.898
+            ],
+            "blocks.5.attn.proj.weight": [
+              0.365,
+              0.651,
+              0.885
+            ],
+            "blocks.5.mlp.fc1.weight": [
+              0.363,
+              0.113,
+              0.754
+            ],
+            "blocks.5.mlp.fc2.weight": [
+              0.371,
+              0.068,
+              0.804
+            ]
+          }
+        }
+      ]
+    },
+    "stm_below": {
+      "best": {
+        "opt": "stm_below",
+        "lr": 0.008,
+        "final_val_loss": 5.94487,
+        "val_ppl": 381.79,
+        "val_history": [
+          [
+            60,
+            6.68079
+          ],
+          [
+            120,
+            6.25447
+          ],
+          [
+            180,
+            6.05578
+          ],
+          [
+            240,
+            5.94487
+          ]
+        ],
+        "ms_per_step": 511.8,
+        "opt_ms_per_step": 89.66,
+        "peak_vram_mb": 3285.3,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "stm_below",
+          "lr": 0.004,
+          "final_val_loss": 5.95092,
+          "val_ppl": 384.11,
+          "val_history": [
+            [
+              60,
+              6.70569
+            ],
+            [
+              120,
+              6.24775
+            ],
+            [
+              180,
+              6.05377
+            ],
+            [
+              240,
+              5.95092
+            ]
+          ],
+          "ms_per_step": 515.49,
+          "opt_ms_per_step": 89.81,
+          "peak_vram_mb": 3284.7,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "stm_below",
+          "lr": 0.008,
+          "final_val_loss": 5.94487,
+          "val_ppl": 381.79,
+          "val_history": [
+            [
+              60,
+              6.68079
+            ],
+            [
+              120,
+              6.25447
+            ],
+            [
+              180,
+              6.05578
+            ],
+            [
+              240,
+              5.94487
+            ]
+          ],
+          "ms_per_step": 511.8,
+          "opt_ms_per_step": 89.66,
+          "peak_vram_mb": 3285.3,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "stm_above": {
+      "best": {
+        "opt": "stm_above",
+        "lr": 0.008,
+        "final_val_loss": 6.01395,
+        "val_ppl": 409.1,
+        "val_history": [
+          [
+            60,
+            6.80268
+          ],
+          [
+            120,
+            6.32324
+          ],
+          [
+            180,
+            6.11775
+          ],
+          [
+            240,
+            6.01395
+          ]
+        ],
+        "ms_per_step": 510.68,
+        "opt_ms_per_step": 89.63,
+        "peak_vram_mb": 3277.7,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "stm_above",
+          "lr": 0.004,
+          "final_val_loss": 6.02113,
+          "val_ppl": 412.04,
+          "val_history": [
+            [
+              60,
+              6.86383
+            ],
+            [
+              120,
+              6.31862
+            ],
+            [
+              180,
+              6.11975
+            ],
+            [
+              240,
+              6.02113
+            ]
+          ],
+          "ms_per_step": 510.89,
+          "opt_ms_per_step": 89.73,
+          "peak_vram_mb": 3277.7,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "stm_above",
+          "lr": 0.008,
+          "final_val_loss": 6.01395,
+          "val_ppl": 409.1,
+          "val_history": [
+            [
+              60,
+              6.80268
+            ],
+            [
+              120,
+              6.32324
+            ],
+            [
+              180,
+              6.11775
+            ],
+            [
+              240,
+              6.01395
+            ]
+          ],
+          "ms_per_step": 510.68,
+          "opt_ms_per_step": 89.63,
+          "peak_vram_mb": 3277.7,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    }
+  },
+  "A2_noisy_small_batch": {
+    "adamw": {
+      "best": {
+        "opt": "adamw",
+        "lr": 0.0005,
+        "final_val_loss": 7.2346,
+        "val_ppl": 1386.59,
+        "val_history": [
+          [
+            100,
+            7.79829
+          ],
+          [
+            200,
+            7.42241
+          ],
+          [
+            300,
+            7.26219
+          ],
+          [
+            400,
+            7.2346
+          ]
+        ],
+        "ms_per_step": 65.44,
+        "opt_ms_per_step": 9.82,
+        "peak_vram_mb": 2528.5,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "adamw",
+          "lr": 0.0005,
+          "final_val_loss": 7.2346,
+          "val_ppl": 1386.59,
+          "val_history": [
+            [
+              100,
+              7.79829
+            ],
+            [
+              200,
+              7.42241
+            ],
+            [
+              300,
+              7.26219
+            ],
+            [
+              400,
+              7.2346
+            ]
+          ],
+          "ms_per_step": 65.44,
+          "opt_ms_per_step": 9.82,
+          "peak_vram_mb": 2528.5,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "adamw",
+          "lr": 0.0015,
+          "final_val_loss": 7.52136,
+          "val_ppl": 1847.08,
+          "val_history": [
+            [
+              100,
+              8.18011
+            ],
+            [
+              200,
+              7.86004
+            ],
+            [
+              300,
+              7.63423
+            ],
+            [
+              400,
+              7.52136
+            ]
+          ],
+          "ms_per_step": 65.76,
+          "opt_ms_per_step": 9.84,
+          "peak_vram_mb": 2528.5,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "muon": {
+      "best": {
+        "opt": "muon",
+        "lr": 0.0015,
+        "final_val_loss": 7.11481,
+        "val_ppl": 1230.05,
+        "val_history": [
+          [
+            100,
+            7.63593
+          ],
+          [
+            200,
+            7.35787
+          ],
+          [
+            300,
+            7.19412
+          ],
+          [
+            400,
+            7.11481
+          ]
+        ],
+        "ms_per_step": 109.41,
+        "opt_ms_per_step": 52.55,
+        "peak_vram_mb": 2491.2,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "muon",
+          "lr": 0.0015,
+          "final_val_loss": 7.11481,
+          "val_ppl": 1230.05,
+          "val_history": [
+            [
+              100,
+              7.63593
+            ],
+            [
+              200,
+              7.35787
+            ],
+            [
+              300,
+              7.19412
+            ],
+            [
+              400,
+              7.11481
+            ]
+          ],
+          "ms_per_step": 109.41,
+          "opt_ms_per_step": 52.55,
+          "peak_vram_mb": 2491.2,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "muon",
+          "lr": 0.004,
+          "final_val_loss": 7.14938,
+          "val_ppl": 1273.32,
+          "val_history": [
+            [
+              100,
+              7.56609
+            ],
+            [
+              200,
+              7.34247
+            ],
+            [
+              300,
+              7.22608
+            ],
+            [
+              400,
+              7.14938
+            ]
+          ],
+          "ms_per_step": 109.23,
+          "opt_ms_per_step": 52.68,
+          "peak_vram_mb": 2491.2,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "polar_express": {
+      "best": {
+        "opt": "polar_express",
+        "lr": 0.0015,
+        "final_val_loss": 7.11325,
+        "val_ppl": 1228.13,
+        "val_history": [
+          [
+            100,
+            7.64772
+          ],
+          [
+            200,
+            7.34928
+          ],
+          [
+            300,
+            7.18789
+          ],
+          [
+            400,
+            7.11325
+          ]
+        ],
+        "ms_per_step": 109.8,
+        "opt_ms_per_step": 52.77,
+        "peak_vram_mb": 2491.2,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "polar_express",
+          "lr": 0.0015,
+          "final_val_loss": 7.11325,
+          "val_ppl": 1228.13,
+          "val_history": [
+            [
+              100,
+              7.64772
+            ],
+            [
+              200,
+              7.34928
+            ],
+            [
+              300,
+              7.18789
+            ],
+            [
+              400,
+              7.11325
+            ]
+          ],
+          "ms_per_step": 109.8,
+          "opt_ms_per_step": 52.77,
+          "peak_vram_mb": 2491.2,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "polar_express",
+          "lr": 0.004,
+          "final_val_loss": 7.15563,
+          "val_ppl": 1281.3,
+          "val_history": [
+            [
+              100,
+              7.58708
+            ],
+            [
+              200,
+              7.34326
+            ],
+            [
+              300,
+              7.23017
+            ],
+            [
+              400,
+              7.15563
+            ]
+          ],
+          "ms_per_step": 109.35,
+          "opt_ms_per_step": 52.85,
+          "peak_vram_mb": 2491.2,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "pion": {
+      "best": {
+        "opt": "pion",
+        "lr": 0.006,
+        "final_val_loss": 7.43902,
+        "val_ppl": 1701.08,
+        "val_history": [
+          [
+            100,
+            7.97444
+          ],
+          [
+            200,
+            7.77083
+          ],
+          [
+            300,
+            7.52811
+          ],
+          [
+            400,
+            7.43902
+          ]
+        ],
+        "ms_per_step": 118.48,
+        "opt_ms_per_step": 62.1,
+        "peak_vram_mb": 2492.3,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "pion",
+          "lr": 0.002,
+          "final_val_loss": 7.53199,
+          "val_ppl": 1866.82,
+          "val_history": [
+            [
+              100,
+              8.00816
+            ],
+            [
+              200,
+              7.92436
+            ],
+            [
+              300,
+              7.63667
+            ],
+            [
+              400,
+              7.53199
+            ]
+          ],
+          "ms_per_step": 118.63,
+          "opt_ms_per_step": 62.26,
+          "peak_vram_mb": 2492.3,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "pion",
+          "lr": 0.006,
+          "final_val_loss": 7.43902,
+          "val_ppl": 1701.08,
+          "val_history": [
+            [
+              100,
+              7.97444
+            ],
+            [
+              200,
+              7.77083
+            ],
+            [
+              300,
+              7.52811
+            ],
+            [
+              400,
+              7.43902
+            ]
+          ],
+          "ms_per_step": 118.48,
+          "opt_ms_per_step": 62.1,
+          "peak_vram_mb": 2492.3,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "bulkboost": {
+      "best": {
+        "opt": "bulkboost",
+        "lr": 0.0015,
+        "final_val_loss": 7.11229,
+        "val_ppl": 1226.95,
+        "val_history": [
+          [
+            100,
+            7.64694
+          ],
+          [
+            200,
+            7.36115
+          ],
+          [
+            300,
+            7.1948
+          ],
+          [
+            400,
+            7.11229
+          ]
+        ],
+        "ms_per_step": 568.41,
+        "opt_ms_per_step": 514.42,
+        "peak_vram_mb": 2491.9,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "bulkboost",
+          "lr": 0.0015,
+          "final_val_loss": 7.11229,
+          "val_ppl": 1226.95,
+          "val_history": [
+            [
+              100,
+              7.64694
+            ],
+            [
+              200,
+              7.36115
+            ],
+            [
+              300,
+              7.1948
+            ],
+            [
+              400,
+              7.11229
+            ]
+          ],
+          "ms_per_step": 568.41,
+          "opt_ms_per_step": 514.42,
+          "peak_vram_mb": 2491.9,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "wavemuon": {
+      "best": {
+        "opt": "wavemuon",
+        "lr": 0.0015,
+        "final_val_loss": 7.1022,
+        "val_ppl": 1214.64,
+        "val_history": [
+          [
+            100,
+            7.62247
+          ],
+          [
+            200,
+            7.32787
+          ],
+          [
+            300,
+            7.18999
+          ],
+          [
+            400,
+            7.1022
+          ]
+        ],
+        "ms_per_step": 136.38,
+        "opt_ms_per_step": 79.65,
+        "peak_vram_mb": 2490.1,
+        "gate_history": [
+          [
+            100,
+            [
+              0.821,
+              0.483,
+              0.698
+            ]
+          ],
+          [
+            200,
+            [
+              0.702,
+              0.284,
+              0.823
+            ]
+          ],
+          [
+            300,
+            [
+              0.828,
+              0.473,
+              0.78
+            ]
+          ],
+          [
+            400,
+            [
+              0.731,
+              0.723,
+              0.895
+            ]
+          ]
+        ],
+        "layer_gates": {
+          "blocks.0.attn.qkv.weight": [
+            0.673,
+            0.836,
+            0.963
+          ],
+          "blocks.0.attn.proj.weight": [
+            0.455,
+            0.887,
+            0.935
+          ],
+          "blocks.0.mlp.fc1.weight": [
+            0.757,
+            0.907,
+            0.966
+          ],
+          "blocks.0.mlp.fc2.weight": [
+            0.748,
+            0.83,
+            0.949
+          ],
+          "blocks.1.attn.qkv.weight": [
+            0.816,
+            0.951,
+            0.952
+          ],
+          "blocks.1.attn.proj.weight": [
+            0.66,
+            0.851,
+            0.884
+          ],
+          "blocks.1.mlp.fc1.weight": [
+            0.787,
+            0.808,
+            0.933
+          ],
+          "blocks.1.mlp.fc2.weight": [
+            0.654,
+            0.698,
+            0.92
+          ],
+          "blocks.2.attn.qkv.weight": [
+            0.892,
+            0.937,
+            0.962
+          ],
+          "blocks.2.attn.proj.weight": [
+            0.689,
+            0.705,
+            0.864
+          ],
+          "blocks.2.mlp.fc1.weight": [
+            0.798,
+            0.605,
+            0.876
+          ],
+          "blocks.2.mlp.fc2.weight": [
+            0.57,
+            0.721,
+            0.915
+          ],
+          "blocks.3.attn.qkv.weight": [
+            0.865,
+            0.908,
+            0.943
+          ],
+          "blocks.3.attn.proj.weight": [
+            0.639,
+            0.776,
+            0.867
+          ],
+          "blocks.3.mlp.fc1.weight": [
+            0.785,
+            0.469,
+            0.836
+          ],
+          "blocks.3.mlp.fc2.weight": [
+            0.632,
+            0.618,
+            0.878
+          ],
+          "blocks.4.attn.qkv.weight": [
+            0.881,
+            0.909,
+            0.944
+          ],
+          "blocks.4.attn.proj.weight": [
+            0.734,
+            0.626,
+            0.843
+          ],
+          "blocks.4.mlp.fc1.weight": [
+            0.786,
+            0.313,
+            0.772
+          ],
+          "blocks.4.mlp.fc2.weight": [
+            0.674,
+            0.551,
+            0.868
+          ],
+          "blocks.5.attn.qkv.weight": [
+            0.879,
+            0.916,
+            0.954
+          ],
+          "blocks.5.attn.proj.weight": [
+            0.649,
+            0.743,
+            0.85
+          ],
+          "blocks.5.mlp.fc1.weight": [
+            0.789,
+            0.267,
+            0.732
+          ],
+          "blocks.5.mlp.fc2.weight": [
+            0.73,
+            0.522,
+            0.862
+          ]
+        }
+      },
+      "all": [
+        {
+          "opt": "wavemuon",
+          "lr": 0.0015,
+          "final_val_loss": 7.1022,
+          "val_ppl": 1214.64,
+          "val_history": [
+            [
+              100,
+              7.62247
+            ],
+            [
+              200,
+              7.32787
+            ],
+            [
+              300,
+              7.18999
+            ],
+            [
+              400,
+              7.1022
+            ]
+          ],
+          "ms_per_step": 136.38,
+          "opt_ms_per_step": 79.65,
+          "peak_vram_mb": 2490.1,
+          "gate_history": [
+            [
+              100,
+              [
+                0.821,
+                0.483,
+                0.698
+              ]
+            ],
+            [
+              200,
+              [
+                0.702,
+                0.284,
+                0.823
+              ]
+            ],
+            [
+              300,
+              [
+                0.828,
+                0.473,
+                0.78
+              ]
+            ],
+            [
+              400,
+              [
+                0.731,
+                0.723,
+                0.895
+              ]
+            ]
+          ],
+          "layer_gates": {
+            "blocks.0.attn.qkv.weight": [
+              0.673,
+              0.836,
+              0.963
+            ],
+            "blocks.0.attn.proj.weight": [
+              0.455,
+              0.887,
+              0.935
+            ],
+            "blocks.0.mlp.fc1.weight": [
+              0.757,
+              0.907,
+              0.966
+            ],
+            "blocks.0.mlp.fc2.weight": [
+              0.748,
+              0.83,
+              0.949
+            ],
+            "blocks.1.attn.qkv.weight": [
+              0.816,
+              0.951,
+              0.952
+            ],
+            "blocks.1.attn.proj.weight": [
+              0.66,
+              0.851,
+              0.884
+            ],
+            "blocks.1.mlp.fc1.weight": [
+              0.787,
+              0.808,
+              0.933
+            ],
+            "blocks.1.mlp.fc2.weight": [
+              0.654,
+              0.698,
+              0.92
+            ],
+            "blocks.2.attn.qkv.weight": [
+              0.892,
+              0.937,
+              0.962
+            ],
+            "blocks.2.attn.proj.weight": [
+              0.689,
+              0.705,
+              0.864
+            ],
+            "blocks.2.mlp.fc1.weight": [
+              0.798,
+              0.605,
+              0.876
+            ],
+            "blocks.2.mlp.fc2.weight": [
+              0.57,
+              0.721,
+              0.915
+            ],
+            "blocks.3.attn.qkv.weight": [
+              0.865,
+              0.908,
+              0.943
+            ],
+            "blocks.3.attn.proj.weight": [
+              0.639,
+              0.776,
+              0.867
+            ],
+            "blocks.3.mlp.fc1.weight": [
+              0.785,
+              0.469,
+              0.836
+            ],
+            "blocks.3.mlp.fc2.weight": [
+              0.632,
+              0.618,
+              0.878
+            ],
+            "blocks.4.attn.qkv.weight": [
+              0.881,
+              0.909,
+              0.944
+            ],
+            "blocks.4.attn.proj.weight": [
+              0.734,
+              0.626,
+              0.843
+            ],
+            "blocks.4.mlp.fc1.weight": [
+              0.786,
+              0.313,
+              0.772
+            ],
+            "blocks.4.mlp.fc2.weight": [
+              0.674,
+              0.551,
+              0.868
+            ],
+            "blocks.5.attn.qkv.weight": [
+              0.879,
+              0.916,
+              0.954
+            ],
+            "blocks.5.attn.proj.weight": [
+              0.649,
+              0.743,
+              0.85
+            ],
+            "blocks.5.mlp.fc1.weight": [
+              0.789,
+              0.267,
+              0.732
+            ],
+            "blocks.5.mlp.fc2.weight": [
+              0.73,
+              0.522,
+              0.862
+            ]
+          }
+        },
+        {
+          "opt": "wavemuon",
+          "lr": 0.004,
+          "final_val_loss": 7.12859,
+          "val_ppl": 1247.12,
+          "val_history": [
+            [
+              100,
+              7.59248
+            ],
+            [
+              200,
+              7.34487
+            ],
+            [
+              300,
+              7.18389
+            ],
+            [
+              400,
+              7.12859
+            ]
+          ],
+          "ms_per_step": 136.57,
+          "opt_ms_per_step": 79.77,
+          "peak_vram_mb": 2490.1,
+          "gate_history": [
+            [
+              100,
+              [
+                0.826,
+                0.293,
+                0.578
+              ]
+            ],
+            [
+              200,
+              [
+                0.73,
+                0.301,
+                0.587
+              ]
+            ],
+            [
+              300,
+              [
+                0.785,
+                0.249,
+                0.586
+              ]
+            ],
+            [
+              400,
+              [
+                0.827,
+                0.343,
+                0.694
+              ]
+            ]
+          ],
+          "layer_gates": {
+            "blocks.0.attn.qkv.weight": [
+              0.538,
+              0.797,
+              0.913
+            ],
+            "blocks.0.attn.proj.weight": [
+              0.439,
+              0.262,
+              0.795
+            ],
+            "blocks.0.mlp.fc1.weight": [
+              0.865,
+              0.461,
+              0.839
+            ],
+            "blocks.0.mlp.fc2.weight": [
+              0.913,
+              0.183,
+              0.813
+            ],
+            "blocks.1.attn.qkv.weight": [
+              0.826,
+              0.922,
+              0.91
+            ],
+            "blocks.1.attn.proj.weight": [
+              0.886,
+              0.708,
+              0.638
+            ],
+            "blocks.1.mlp.fc1.weight": [
+              0.88,
+              0.148,
+              0.797
+            ],
+            "blocks.1.mlp.fc2.weight": [
+              0.882,
+              0.07,
+              0.786
+            ],
+            "blocks.2.attn.qkv.weight": [
+              0.868,
+              0.963,
+              0.956
+            ],
+            "blocks.2.attn.proj.weight": [
+              0.907,
+              0.09,
+              0.164
+            ],
+            "blocks.2.mlp.fc1.weight": [
+              0.91,
+              0.0,
+              0.703
+            ],
+            "blocks.2.mlp.fc2.weight": [
+              0.792,
+              0.208,
+              0.82
+            ],
+            "blocks.3.attn.qkv.weight": [
+              0.934,
+              0.897,
+              0.898
+            ],
+            "blocks.3.attn.proj.weight": [
+              0.846,
+              0.006,
+              0.43
+            ],
+            "blocks.3.mlp.fc1.weight": [
+              0.879,
+              0.0,
+              0.523
+            ],
+            "blocks.3.mlp.fc2.weight": [
+              0.847,
+              0.0,
+              0.675
+            ],
+            "blocks.4.attn.qkv.weight": [
+              0.846,
+              0.764,
+              0.775
+            ],
+            "blocks.4.attn.proj.weight": [
+              0.67,
+              0.089,
+              0.863
+            ],
+            "blocks.4.mlp.fc1.weight": [
+              0.823,
+              0.0,
+              0.422
+            ],
+            "blocks.4.mlp.fc2.weight": [
+              0.871,
+              0.0,
+              0.542
+            ],
+            "blocks.5.attn.qkv.weight": [
+              0.907,
+              0.814,
+              0.836
+            ],
+            "blocks.5.attn.proj.weight": [
+              0.816,
+              0.842,
+              0.859
+            ],
+            "blocks.5.mlp.fc1.weight": [
+              0.816,
+              0.0,
+              0.281
+            ],
+            "blocks.5.mlp.fc2.weight": [
+              0.899,
+              0.0,
+              0.411
+            ]
+          }
+        }
+      ]
+    },
+    "stm_below": {
+      "best": {
+        "opt": "stm_below",
+        "lr": 0.0015,
+        "final_val_loss": 7.10795,
+        "val_ppl": 1221.64,
+        "val_history": [
+          [
+            100,
+            7.65854
+          ],
+          [
+            200,
+            7.36043
+          ],
+          [
+            300,
+            7.19422
+          ],
+          [
+            400,
+            7.10795
+          ]
+        ],
+        "ms_per_step": 140.5,
+        "opt_ms_per_step": 83.36,
+        "peak_vram_mb": 2492.3,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "stm_below",
+          "lr": 0.0015,
+          "final_val_loss": 7.10795,
+          "val_ppl": 1221.64,
+          "val_history": [
+            [
+              100,
+              7.65854
+            ],
+            [
+              200,
+              7.36043
+            ],
+            [
+              300,
+              7.19422
+            ],
+            [
+              400,
+              7.10795
+            ]
+          ],
+          "ms_per_step": 140.5,
+          "opt_ms_per_step": 83.36,
+          "peak_vram_mb": 2492.3,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "stm_below",
+          "lr": 0.004,
+          "final_val_loss": 7.14011,
+          "val_ppl": 1261.57,
+          "val_history": [
+            [
+              100,
+              7.57117
+            ],
+            [
+              200,
+              7.34757
+            ],
+            [
+              300,
+              7.20285
+            ],
+            [
+              400,
+              7.14011
+            ]
+          ],
+          "ms_per_step": 139.53,
+          "opt_ms_per_step": 82.8,
+          "peak_vram_mb": 2494.2,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    },
+    "stm_above": {
+      "best": {
+        "opt": "stm_above",
+        "lr": 0.0015,
+        "final_val_loss": 7.12563,
+        "val_ppl": 1243.43,
+        "val_history": [
+          [
+            100,
+            7.64905
+          ],
+          [
+            200,
+            7.35634
+          ],
+          [
+            300,
+            7.22059
+          ],
+          [
+            400,
+            7.12563
+          ]
+        ],
+        "ms_per_step": 140.25,
+        "opt_ms_per_step": 82.94,
+        "peak_vram_mb": 2490.8,
+        "gate_history": [],
+        "layer_gates": {}
+      },
+      "all": [
+        {
+          "opt": "stm_above",
+          "lr": 0.0015,
+          "final_val_loss": 7.12563,
+          "val_ppl": 1243.43,
+          "val_history": [
+            [
+              100,
+              7.64905
+            ],
+            [
+              200,
+              7.35634
+            ],
+            [
+              300,
+              7.22059
+            ],
+            [
+              400,
+              7.12563
+            ]
+          ],
+          "ms_per_step": 140.25,
+          "opt_ms_per_step": 82.94,
+          "peak_vram_mb": 2490.8,
+          "gate_history": [],
+          "layer_gates": {}
+        },
+        {
+          "opt": "stm_above",
+          "lr": 0.004,
+          "final_val_loss": 7.14535,
+          "val_ppl": 1268.2,
+          "val_history": [
+            [
+              100,
+              7.58234
+            ],
+            [
+              200,
+              7.36195
+            ],
+            [
+              300,
+              7.21854
+            ],
+            [
+              400,
+              7.14535
+            ]
+          ],
+          "ms_per_step": 140.15,
+          "opt_ms_per_step": 82.85,
+          "peak_vram_mb": 2490.8,
+          "gate_history": [],
+          "layer_gates": {}
+        }
+      ]
+    }
+  }
+}
