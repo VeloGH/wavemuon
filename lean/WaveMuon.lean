@@ -136,6 +136,33 @@ confidence-gated redistribution):
       Coarse-to-fine sign-safe monotone water-filling envelope preventing spike hollowing
       while guaranteeing zero uphill steps, plus end-to-end v4.1 5-fold `[0, 1]` safety.
 
+  * Theorem U (v5.1, `qThird2048_shifted_E_exact`, `qHalf216_shifted_E_exact`,
+               `n3_f0_from_shifted_E_exact`, `qThird2048_upper_defect_exact`,
+               `qHalf216_upper_defect_exact`, `qThird2048_lower_sos_exact`,
+               `qHalf216_lower_bernstein_exact`, `qThirdNonic_bounds_field`,
+               `qHalfNonic_bounds_field`, `n3_4band_chain_ordered`, `n3_4band_gated_bounds`):
+      3-step cubic-stabilized binary-dyadic tangent nonics (`N3`: `q_{1/3}^{(9)} -> q_{1/3}^{(9)} -> q_{1/2}^{(9)}`),
+      exact shifted `E = 1 - x^2` representation, zero-matmul `F0 = (1 - E^2) x`, triple-root
+      `(1 - x)^3` upper defects, exact integer SOS / Bernstein lower bounds, and end-to-end
+      4-band ordering `0 ≤ F0_v3 ≤ s ≤ Y1 ≤ Y2 ≤ Y3 ≤ 1` and `[0, 1]` safety over any `OrderedField`.
+
+  * Theorem V (v5.1, `gram_space_poly_accumulate_exact`, `n3_gram_vs_xspace_crossover`,
+               `n3_xspace_le_half_cublas_ns5`):
+      Exact equivalence of `m × m` Gram-space polynomial accumulation with 4-band wavelet
+      filtering, exact `n / m ≥ 7 / 3` FLOP crossover, and unconditional `≥ 2x` FLOP dominance
+      of X-space `N3` over cuBLAS NS5 for all `0 ≤ m ≤ n`.
+
+  * Theorem W (v5.1, `rank1_outer_psd_4`, `eb_cov_congruence_psd`, `cov_diag_shrink_psd_4`,
+               `nested_span_gate_bounds`, `nested_span_zero_of_nonpos`,
+               `nested_span_ge_single_band`, `nested_span_zero_when_all_zero`):
+      Rank-1 von Neumann outer-product PSD, diagonal-congruence Hierarchical EB PSD
+      preservation, Ledoit-Wolf diagonal shrinkage PSD preservation, and `[0, 1]` range /
+      zero-uphill-step / non-fragmentation dominance / zero-bulk invariance of `nestedSpanGate`.
+
+  * Theorem X (v5.1, `fp16_scale_shift_exact`, `distributed_gram_split_exact`):
+      Exact power-of-2 scale-shift invariance `(P c^{-1})(c X) = P X` for `fp16` subnormal
+      immunity and exact additive split-column Gram reduction justifying 1-`all_reduce` TP/FSDP2.
+
 Scope note: Matrix SVD decompositions, analytic derivatives, Wick contractions, and
 stochastic expectations are proved analytically in Sections 2-4 of the paper and checked
 numerically in `src/verify_all.py`.
@@ -2603,7 +2630,566 @@ theorem v41_gated_filter_iter5_safety
 end V41EndToEndFieldSafety
 
 -- =============================================================================
--- AXIOM AUDIT: Verify zero custom axioms across all 20 theorem families (A-T)
+-- THEOREM U (v5.1): Binary-Dyadic Cubic-Stabilized Nonics & 3-Step N3 Chain
+-- =============================================================================
+section V51CubicNonicsRing
+
+variable {R : Type} [OCR : OrderedCommRing R]
+
+/-- Cleared-denominator binary-dyadic cubic-stabilized tangent nonic at `t = 1/3`
+    (`2048 * q_{1/3}^{(9)}(x)`). -/
+def qThird2048 (x : R) : R :=
+  10131 * x - 45004 * x ^ 3 + 90354 * x ^ 5 - 77004 * x ^ 7 + 23571 * x ^ 9
+
+/-- Cleared-denominator cubic-stabilized finisher nonic at `t = 1/2`
+    (`216 * q_{1/2}^{(9)}(x)`). -/
+def qHalf216 (x : R) : R :=
+  781 * x - 2054 * x ^ 3 + 3177 * x ^ 5 - 2344 * x ^ 7 + 656 * x ^ 9
+
+/-- Exact shifted-residual representation of `q_{1/3}^{(9)}` in `E = 1 - x^2`. -/
+theorem qThird2048_shifted_E_exact (x : R) :
+    let E := 1 - x ^ 2
+    qThird2048 x = x * (2048 + 1024 * E + 768 * E ^ 2 - 17280 * E ^ 3 + 23571 * E ^ 4) := by
+  unfold qThird2048; grind
+
+/-- Exact shifted-residual representation of `q_{1/2}^{(9)}` in `E = 1 - x^2`. -/
+theorem qHalf216_shifted_E_exact (x : R) :
+    let E := 1 - x ^ 2
+    qHalf216 x = x * (216 + 108 * E + 81 * E ^ 2 - 280 * E ^ 3 + 656 * E ^ 4) := by
+  unfold qHalf216; grind
+
+/-- Zero-extra-matmul cubic-quintic high-pass identity `F0_v3(x) = (1 - E^2) x` with `E = 1 - x^2`. -/
+theorem n3_f0_from_shifted_E_exact (x : R) :
+    let E := 1 - x ^ 2
+    f0V3 x = (1 - E ^ 2) * x := by
+  unfold f0V3; grind
+
+/-- Exact triple-root `(1 - x)^3` zero-overshoot upper-defect certificate for `q_{1/3}^{(9)}`. -/
+theorem qThird2048_upper_defect_exact (x : R) :
+    2048 - qThird2048 x =
+      (1 - x) ^ 3 * ((3 * x - 1) * (3 * x - 1)) *
+        (2619 * x ^ 4 + 9603 * x ^ 3 + 13269 * x ^ 2 + 8301 * x + 2048) := by
+  unfold qThird2048; grind
+
+/-- Exact triple-root `(1 - x)^3` zero-overshoot upper-defect certificate for `q_{1/2}^{(9)}`. -/
+theorem qHalf216_upper_defect_exact (x : R) :
+    216 - qHalf216 x =
+      (1 - x) ^ 3 * ((2 * x - 1) * (2 * x - 1)) *
+        (164 * x ^ 4 + 656 * x ^ 3 + 1013 * x ^ 2 + 731 * x + 216) := by
+  unfold qHalf216; grind
+
+/-- Exact integer SOS lower-increment certificate proving `q_{1/3}^{(9)}(x) ≥ x` on `[0, 1]`. -/
+theorem qThird2048_lower_sos_exact (x : R) :
+    25 * (qThird2048 x - 2048 * x) =
+      x * (1 - x ^ 2) *
+        (2619 * (1 - x ^ 2) * ((15 * x ^ 2 - 8) * (15 * x ^ 2 - 8))
+         + (343 * x ^ 2 - 185) * (343 * x ^ 2 - 185)
+         + 341 * x ^ 4 + 61 * x ^ 2 + 234) := by
+  unfold qThird2048; grind
+
+/-- Exact degree-3 Bernstein lower-increment certificate proving `q_{1/2}^{(9)}(x) ≥ x` on `[0, 1]`. -/
+theorem qHalf216_lower_bernstein_exact (x : R) :
+    qHalf216 x - 216 * x =
+      x * (1 - x ^ 2) *
+        (565 * (1 - x ^ 2) ^ 3 + 206 * x ^ 2 * (1 - x ^ 2) ^ 2
+         + 405 * x ^ 4 * (1 - x ^ 2) + 108 * x ^ 6) := by
+  unfold qHalf216; grind
+
+private theorem nonneg_nat_mul_pos {a b : R} (ha : (0 : R) ≤ a) (hb : (0 : R) ≤ b) :
+    (0 : R) ≤ a * b := OCR.mul_nonneg ha hb
+
+private theorem nonneg_const_small :
+    (0 : R) ≤ 61 ∧ (0 : R) ≤ 108 ∧ (0 : R) ≤ 164 ∧ (0 : R) ≤ 206 ∧ (0 : R) ≤ 216
+    ∧ (0 : R) ≤ 234 ∧ (0 : R) ≤ 341 ∧ (0 : R) ≤ 405 ∧ (0 : R) ≤ 565 ∧ (0 : R) ≤ 656 := by
+  have h1 := OCR.zero_le_one
+  have h2 := nonneg_two (R := R)
+  have h3 := nonneg_three (R := R)
+  have h4 := nonneg_four (R := R)
+  have h5 := nonneg_five (R := R)
+  have h8 := nonneg_eight (R := R)
+  have h9 := nonneg_nine (R := R)
+  have h16 := nonneg_sixteen (R := R)
+  have h61 : (0 : R) ≤ 61 := by
+    have h := add_nonneg (add_nonneg (OCR.mul_nonneg h3 h16) (add_nonneg h8 h4)) h1
+    have heq : (3 : R) * 16 + (8 + 4) + 1 = 61 := by grind
+    rw [heq] at h; exact h
+  have h108 : (0 : R) ≤ 108 := by
+    have h := OCR.mul_nonneg h4 (OCR.mul_nonneg h3 h9)
+    have heq : (4 : R) * (3 * 9) = 108 := by grind
+    rw [heq] at h; exact h
+  have h164 : (0 : R) ≤ 164 := by
+    have h := add_nonneg (OCR.mul_nonneg (add_nonneg h8 h2) h16) h4
+    have heq : (8 + 2 : R) * 16 + 4 = 164 := by grind
+    rw [heq] at h; exact h
+  have h206 : (0 : R) ≤ 206 := by
+    have h := add_nonneg (OCR.mul_nonneg (add_nonneg h8 h4) h16) (add_nonneg h8 (add_nonneg h4 h2))
+    have heq : (8 + 4 : R) * 16 + (8 + (4 + 2)) = 206 := by grind
+    rw [heq] at h; exact h
+  have h216 : (0 : R) ≤ 216 := by
+    have h := OCR.mul_nonneg h8 (OCR.mul_nonneg h3 h9)
+    have heq : (8 : R) * (3 * 9) = 216 := by grind
+    rw [heq] at h; exact h
+  have h234 : (0 : R) ≤ 234 := by
+    have h := add_nonneg h216 (OCR.mul_nonneg h2 h9)
+    have heq : (216 : R) + 2 * 9 = 234 := by grind
+    rw [heq] at h; exact h
+  have h341 : (0 : R) ≤ 341 := by
+    have h := add_nonneg (OCR.mul_nonneg (OCR.mul_nonneg h4 h5) h16) (add_nonneg h16 h5)
+    have heq : (4 * 5 : R) * 16 + (16 + 5) = 341 := by grind
+    rw [heq] at h; exact h
+  have h405 : (0 : R) ≤ 405 := by
+    have h := OCR.mul_nonneg h5 (OCR.mul_nonneg h9 h9)
+    have heq : (5 : R) * (9 * 9) = 405 := by grind
+    rw [heq] at h; exact h
+  have h565 : (0 : R) ≤ 565 := by
+    have h := add_nonneg h405 (OCR.mul_nonneg (add_nonneg h8 h2) h16)
+    have heq : (405 : R) + (8 + 2) * 16 = 565 := by grind
+    rw [heq] at h; exact h
+  have h656 : (0 : R) ≤ 656 := by
+    have h := OCR.mul_nonneg h4 h164
+    have heq : (4 : R) * 164 = 656 := by grind
+    rw [heq] at h; exact h
+  exact ⟨h61, h108, h164, h206, h216, h234, h341, h405, h565, h656⟩
+
+private theorem nonneg_const_large :
+    (0 : R) ≤ 731 ∧ (0 : R) ≤ 1013 ∧ (0 : R) ≤ 2048 ∧ (0 : R) ≤ 2619
+    ∧ (0 : R) ≤ 8301 ∧ (0 : R) ≤ 9603 ∧ (0 : R) ≤ 13269 := by
+  have hc := nonneg_const_small (R := R)
+  have h1 := OCR.zero_le_one
+  have h2 := nonneg_two (R := R)
+  have h3 := nonneg_three (R := R)
+  have h4 := nonneg_four (R := R)
+  have h5 := nonneg_five (R := R)
+  have h8 := nonneg_eight (R := R)
+  have h9 := nonneg_nine (R := R)
+  have h16 := nonneg_sixteen (R := R)
+  have h731 : (0 : R) ≤ 731 := by
+    have h := add_nonneg hc.2.2.2.2.2.2.2.2.2 (add_nonneg (OCR.mul_nonneg h4 h16) (add_nonneg h8 h3))
+    have heq : (656 : R) + (4 * 16 + (8 + 3)) = 731 := by grind
+    rw [heq] at h; exact h
+  have h1013 : (0 : R) ≤ 1013 := by
+    have h := add_nonneg h731 (add_nonneg hc.2.2.2.2.1 (add_nonneg (OCR.mul_nonneg h4 h16) h2))
+    have heq : (731 : R) + (216 + (4 * 16 + 2)) = 1013 := by grind
+    rw [heq] at h; exact h
+  have h2048 : (0 : R) ≤ 2048 := by
+    have h := OCR.mul_nonneg h8 (OCR.mul_nonneg h16 h16)
+    have heq : (8 : R) * (16 * 16) = 2048 := by grind
+    rw [heq] at h; exact h
+  have h2619 : (0 : R) ≤ 2619 := by
+    have h := add_nonneg h2048 (add_nonneg hc.2.2.2.2.2.2.2.2.1 (add_nonneg h4 h2))
+    have heq : (2048 : R) + (565 + (4 + 2)) = 2619 := by grind
+    rw [heq] at h; exact h
+  have h8301 : (0 : R) ≤ 8301 := by
+    have h := add_nonneg (OCR.mul_nonneg h4 h2048) (add_nonneg hc.2.1 h1)
+    have heq : (4 : R) * 2048 + (108 + 1) = 8301 := by grind
+    rw [heq] at h; exact h
+  have h9603 : (0 : R) ≤ 9603 := by
+    have h := add_nonneg h8301 (add_nonneg h1013 (add_nonneg hc.2.2.2.2.1 (add_nonneg (OCR.mul_nonneg h4 h16) h9)))
+    have heq : (8301 : R) + (1013 + (216 + (4 * 16 + 9))) = 9603 := by grind
+    rw [heq] at h; exact h
+  have h13269 : (0 : R) ≤ 13269 := by
+    have h := add_nonneg h9603 (add_nonneg h2619 (add_nonneg h1013 (add_nonneg (OCR.mul_nonneg h2 h16) h2)))
+    have heq : (9603 : R) + (2619 + (1013 + (2 * 16 + 2))) = 13269 := by grind
+    rw [heq] at h; exact h
+  exact ⟨h731, h1013, h2048, h2619, h8301, h9603, h13269⟩
+
+/-- Zero-overshoot upper bound `qThird2048 x ≤ 2048` on `[0, 1]`. -/
+theorem qThird2048_le_one_on_unit {x : R} (hx0 : (0 : R) ≤ x) (hx1 : x ≤ 1) :
+    qThird2048 x ≤ 2048 := by
+  apply le_of_sub_nonneg
+  rw [qThird2048_upper_defect_exact]
+  have hl := nonneg_const_large (R := R)
+  have h1x3 := pow_nonneg (sub_nonneg_of_le hx1) 3
+  have hsq := sq_nonneg (3 * x - 1)
+  have hpoly : (0 : R) ≤ 2619 * x ^ 4 + 9603 * x ^ 3 + 13269 * x ^ 2 + 8301 * x + 2048 :=
+    add_nonneg (add_nonneg (add_nonneg (add_nonneg
+      (OCR.mul_nonneg hl.2.2.2.1 (pow_nonneg hx0 4))
+      (OCR.mul_nonneg hl.2.2.2.2.2.1 (pow_nonneg hx0 3)))
+      (OCR.mul_nonneg hl.2.2.2.2.2.2 (pow_nonneg hx0 2)))
+      (OCR.mul_nonneg hl.2.2.2.2.1 hx0))
+      hl.2.2.1
+  exact OCR.mul_nonneg (OCR.mul_nonneg h1x3 hsq) hpoly
+
+/-- Zero-overshoot upper bound `qHalf216 x ≤ 216` on `[0, 1]`. -/
+theorem qHalf216_le_one_on_unit {x : R} (hx0 : (0 : R) ≤ x) (hx1 : x ≤ 1) :
+    qHalf216 x ≤ 216 := by
+  apply le_of_sub_nonneg
+  rw [qHalf216_upper_defect_exact]
+  have hs := nonneg_const_small (R := R)
+  have hl := nonneg_const_large (R := R)
+  have h1x3 := pow_nonneg (sub_nonneg_of_le hx1) 3
+  have hsq := sq_nonneg (2 * x - 1)
+  have hpoly : (0 : R) ≤ 164 * x ^ 4 + 656 * x ^ 3 + 1013 * x ^ 2 + 731 * x + 216 :=
+    add_nonneg (add_nonneg (add_nonneg (add_nonneg
+      (OCR.mul_nonneg hs.2.2.1 (pow_nonneg hx0 4))
+      (OCR.mul_nonneg hs.2.2.2.2.2.2.2.2.2 (pow_nonneg hx0 3)))
+      (OCR.mul_nonneg hl.2.1 (pow_nonneg hx0 2)))
+      (OCR.mul_nonneg hl.1 hx0))
+      hs.2.2.2.2.1
+  exact OCR.mul_nonneg (OCR.mul_nonneg h1x3 hsq) hpoly
+
+/-- Scaled lower-increment bound `25 * (2048 * x) ≤ 25 * qThird2048 x` on `[0, 1]`. -/
+theorem qThird2048_ge_id_scaled {x : R} (hx0 : (0 : R) ≤ x) (hx1 : x ≤ 1) :
+    25 * (2048 * x) ≤ 25 * qThird2048 x := by
+  apply le_of_sub_nonneg
+  have heq : 25 * qThird2048 x - 25 * (2048 * x) = 25 * (qThird2048 x - 2048 * x) := by grind
+  rw [heq, qThird2048_lower_sos_exact]
+  have hs := nonneg_const_small (R := R)
+  have hl := nonneg_const_large (R := R)
+  have hx2_le1 : x ^ 2 ≤ 1 := by
+    have h : x ^ 2 = x * x := by grind
+    rw [h]; exact OCR.le_trans (mul_le_of_le_one hx0 hx1) hx1
+  have h1x2 := sub_nonneg_of_le hx2_le1
+  have hbrack : (0 : R) ≤
+      2619 * (1 - x ^ 2) * ((15 * x ^ 2 - 8) * (15 * x ^ 2 - 8))
+      + (343 * x ^ 2 - 185) * (343 * x ^ 2 - 185)
+      + 341 * x ^ 4 + 61 * x ^ 2 + 234 :=
+    add_nonneg (add_nonneg (add_nonneg (add_nonneg
+      (OCR.mul_nonneg (OCR.mul_nonneg hl.2.2.2.1 h1x2) (sq_nonneg (15 * x ^ 2 - 8)))
+      (sq_nonneg (343 * x ^ 2 - 185)))
+      (OCR.mul_nonneg hs.2.2.2.2.2.2.1 (pow_nonneg hx0 4)))
+      (OCR.mul_nonneg hs.1 (pow_nonneg hx0 2)))
+      hs.2.2.2.2.2.1
+  exact OCR.mul_nonneg (OCR.mul_nonneg hx0 h1x2) hbrack
+
+/-- Lower-increment bound `216 * x ≤ qHalf216 x` on `[0, 1]`. -/
+theorem qHalf216_ge_id_on_unit {x : R} (hx0 : (0 : R) ≤ x) (hx1 : x ≤ 1) :
+    216 * x ≤ qHalf216 x := by
+  apply le_of_sub_nonneg
+  rw [qHalf216_lower_bernstein_exact]
+  have hs := nonneg_const_small (R := R)
+  have hx2_le1 : x ^ 2 ≤ 1 := by
+    have h : x ^ 2 = x * x := by grind
+    rw [h]; exact OCR.le_trans (mul_le_of_le_one hx0 hx1) hx1
+  have h1x2 := sub_nonneg_of_le hx2_le1
+  have hbrack : (0 : R) ≤
+      565 * (1 - x ^ 2) ^ 3 + 206 * x ^ 2 * (1 - x ^ 2) ^ 2
+      + 405 * x ^ 4 * (1 - x ^ 2) + 108 * x ^ 6 :=
+    add_nonneg (add_nonneg (add_nonneg
+      (OCR.mul_nonneg hs.2.2.2.2.2.2.2.2.1 (pow_nonneg h1x2 3))
+      (OCR.mul_nonneg (OCR.mul_nonneg hs.2.2.2.1 (pow_nonneg hx0 2)) (pow_nonneg h1x2 2)))
+      (OCR.mul_nonneg (OCR.mul_nonneg hs.2.2.2.2.2.2.2.1 (pow_nonneg hx0 4)) h1x2))
+      (OCR.mul_nonneg hs.2.1 (pow_nonneg hx0 6))
+  exact OCR.mul_nonneg (OCR.mul_nonneg hx0 h1x2) hbrack
+
+end V51CubicNonicsRing
+
+section V51CubicNonicsField
+
+variable {F : Type} [OF : OrderedField F]
+
+/-- Unscaled binary-dyadic cubic-stabilized tangent nonic `q_{1/3}^{(9)}(x)` over any `OrderedField`. -/
+def qThirdNonic (x : F) : F := qThird2048 x * OF.inv 2048
+
+/-- Unscaled cubic-stabilized finisher nonic `q_{1/2}^{(9)}(x)` over any `OrderedField`. -/
+def qHalfNonic (x : F) : F := qHalf216 x * OF.inv 216
+
+private theorem nonneg_25_f : (0 : F) ≤ 25 := by
+  have h := OF.mul_nonneg (nonneg_five (R := F)) (nonneg_five (R := F))
+  have heq : (5 : F) * 5 = 25 := by grind
+  rw [heq] at h; exact h
+
+private theorem twentyfive_ne_zero_f : (25 : F) ≠ 0 := by
+  apply pos_ne_zero_of_one_le
+  have h24 := OF.mul_nonneg (nonneg_three (R := F)) (nonneg_eight (R := F))
+  have h := OF.add_le_add_left (1 : F) h24
+  have h1 : (1 : F) + 0 = 1 := by grind
+  have h2 : (1 : F) + 3 * 8 = 25 := by grind
+  rw [h1, h2] at h; exact h
+
+private theorem twozero48_ne_zero_f : (2048 : F) ≠ 0 := by
+  apply pos_ne_zero_of_one_le
+  have h2047 : (0 : F) ≤ 2047 := by
+    have h1 := OF.zero_le_one
+    have h2 := nonneg_two (R := F)
+    have h4 := nonneg_four (R := F)
+    have h8 := nonneg_eight (R := F)
+    have h16 := nonneg_sixteen (R := F)
+    have h := add_nonneg (OF.mul_nonneg (add_nonneg h4 (add_nonneg h2 h1)) (OF.mul_nonneg h16 h16))
+      (add_nonneg (OF.mul_nonneg (add_nonneg h8 (add_nonneg h4 (add_nonneg h2 h1))) h16)
+        (add_nonneg h8 (add_nonneg h4 (add_nonneg h2 h1))))
+    have heq : (4 + (2 + 1) : F) * (16 * 16) + ((8 + (4 + (2 + 1))) * 16 + (8 + (4 + (2 + 1)))) = 2047 := by grind
+    rw [heq] at h; exact h
+  have h := OF.add_le_add_left (1 : F) h2047
+  have h1 : (1 : F) + 0 = 1 := by grind
+  have h2 : (1 : F) + 2047 = 2048 := by grind
+  rw [h1, h2] at h; exact h
+
+private theorem two16_ne_zero_f : (216 : F) ≠ 0 := by
+  apply pos_ne_zero_of_one_le
+  have h215 : (0 : F) ≤ 215 := by
+    have h5 := nonneg_five (R := F)
+    have h8 := nonneg_eight (R := F)
+    have h16 := nonneg_sixteen (R := F)
+    have h215' := add_nonneg (OF.mul_nonneg (add_nonneg h8 h5) h16) (add_nonneg h5 (nonneg_two (R := F)))
+    have heq : (8 + 5 : F) * 16 + (5 + 2) = 215 := by grind
+    rw [heq] at h215'; exact h215'
+  have h := OF.add_le_add_left (1 : F) h215
+  have h1 : (1 : F) + 0 = 1 := by grind
+  have h2 : (1 : F) + 215 = 216 := by grind
+  rw [h1, h2] at h; exact h
+
+/-- Exact `[x, 1]` bounds of `q_{1/3}^{(9)}(x)` over ANY `OrderedField`. -/
+theorem qThirdNonic_bounds_field {x : F} (hx0 : (0 : F) ≤ x) (hx1 : x ≤ 1) :
+    x ≤ qThirdNonic x ∧ qThirdNonic x ≤ 1 := by
+  have h2048_0 : (0 : F) ≤ 2048 := (nonneg_const_large (R := F)).2.2.1
+  have hinv2048 : (0 : F) ≤ OF.inv 2048 := OF.inv_nonneg h2048_0
+  have hinv25 : (0 : F) ≤ OF.inv 25 := OF.inv_nonneg nonneg_25_f
+  have hc2048 : (2048 : F) * OF.inv 2048 = 1 := OF.mul_inv_cancel twozero48_ne_zero_f
+  have hc25 : (25 : F) * OF.inv 25 = 1 := OF.mul_inv_cancel twentyfive_ne_zero_f
+  unfold qThirdNonic
+  constructor
+  · have hsc := qThird2048_ge_id_scaled hx0 hx1
+    have h1 := mul_le_mul_of_nonneg_right hsc hinv25
+    have hl1 : 25 * (2048 * x) * OF.inv 25 = (2048 * x) * (25 * OF.inv 25) := by grind
+    have hr1 : 25 * qThird2048 x * OF.inv 25 = qThird2048 x * (25 * OF.inv 25) := by grind
+    rw [hl1, hr1, hc25] at h1
+    have hl2 : (2048 * x) * 1 = 2048 * x := by grind
+    have hr2 : qThird2048 x * 1 = qThird2048 x := by grind
+    rw [hl2, hr2] at h1
+    have h2 := mul_le_mul_of_nonneg_right h1 hinv2048
+    have hl3 : (2048 * x) * OF.inv 2048 = x * (2048 * OF.inv 2048) := by grind
+    rw [hl3, hc2048] at h2
+    have hl4 : x * 1 = x := by grind
+    rw [hl4] at h2; exact h2
+  · have h := mul_le_mul_of_nonneg_right (qThird2048_le_one_on_unit hx0 hx1) hinv2048
+    rw [hc2048] at h; exact h
+
+/-- Exact `[x, 1]` bounds of `q_{1/2}^{(9)}(x)` over ANY `OrderedField`. -/
+theorem qHalfNonic_bounds_field {x : F} (hx0 : (0 : F) ≤ x) (hx1 : x ≤ 1) :
+    x ≤ qHalfNonic x ∧ qHalfNonic x ≤ 1 := by
+  have h216_0 : (0 : F) ≤ 216 := (nonneg_const_small (R := F)).2.2.2.2.1
+  have hinv216 : (0 : F) ≤ OF.inv 216 := OF.inv_nonneg h216_0
+  have hc216 : (216 : F) * OF.inv 216 = 1 := OF.mul_inv_cancel two16_ne_zero_f
+  unfold qHalfNonic
+  constructor
+  · have h := mul_le_mul_of_nonneg_right (qHalf216_ge_id_on_unit hx0 hx1) hinv216
+    have hl : (216 * x) * OF.inv 216 = x * (216 * OF.inv 216) := by grind
+    rw [hl, hc216] at h
+    have hl1 : x * 1 = x := by grind
+    rw [hl1] at h; exact h
+  · have h := mul_le_mul_of_nonneg_right (qHalf216_le_one_on_unit hx0 hx1) hinv216
+    rw [hc216] at h; exact h
+
+/-- End-to-end 3-step `N3` 4-band chain ordering over ANY `OrderedField`:
+    `0 ≤ F0_v3(s) ≤ s ≤ Y1 ≤ Y2 ≤ Y3 ≤ 1` with `Y1 = q_{1/3}(s)`, `Y2 = q_{1/3}(Y1)`, `Y3 = q_{1/2}(Y2)`. -/
+theorem n3_4band_chain_ordered {s : F} (hs0 : (0 : F) ≤ s) (hs1 : s ≤ 1) :
+    let Y1 := qThirdNonic s
+    let Y2 := qThirdNonic Y1
+    let Y3 := qHalfNonic Y2
+    (0 : F) ≤ f0V3 s ∧ f0V3 s ≤ s ∧ s ≤ Y1 ∧ Y1 ≤ Y2 ∧ Y2 ≤ Y3 ∧ Y3 ≤ 1 := by
+  have hy1 := qThirdNonic_bounds_field hs0 hs1
+  have hy1_0 : (0 : F) ≤ qThirdNonic s := OF.le_trans hs0 hy1.1
+  have hy2 := qThirdNonic_bounds_field hy1_0 hy1.2
+  have hy2_0 : (0 : F) ≤ qThirdNonic (qThirdNonic s) := OF.le_trans hy1_0 hy2.1
+  have hy3 := qHalfNonic_bounds_field hy2_0 hy2.2
+  exact ⟨v3_f0_nonneg hs0 hs1, v3_f0_le_id hs0, hy1.1, hy2.1, hy3.1, hy3.2⟩
+
+/-- End-to-end 3-step `N3` 4-band `[0, 1]` spectral safety (`[F0, s, Y1, Y3]`) over ANY `OrderedField`. -/
+theorem n3_4band_gated_bounds
+    {g0 g1 g2 g3 s : F}
+    (hg00 : (0 : F) ≤ g0) (hg01 : g0 ≤ 1)
+    (hg10 : (0 : F) ≤ g1) (hg11 : g1 ≤ 1)
+    (hg20 : (0 : F) ≤ g2) (hg21 : g2 ≤ 1)
+    (hg30 : (0 : F) ≤ g3) (hg31 : g3 ≤ 1)
+    (hs0 : (0 : F) ≤ s) (hs1 : s ≤ 1) :
+    let Y1 := qThirdNonic s
+    let Y3 := qHalfNonic (qThirdNonic Y1)
+    let phi := multiBandTelescoping [(g0, f0V3 s), (g1, s), (g2, Y1), (g3, Y3)]
+    (0 : F) ≤ phi ∧ phi ≤ 1 := by
+  have hc := n3_4band_chain_ordered hs0 hs1
+  apply multi_band_gated_bounds
+  exact ⟨hg00, hg01, hc.1, hg10, hg11, hc.2.1, hg20, hg21, hc.2.2.1,
+    hg30, hg31, OF.le_trans hc.2.2.2.1 hc.2.2.2.2.1, hc.2.2.2.2.2⟩
+
+/-- End-to-end 3-step `N3` 4-band `[0, 1]` spectral safety (`[F0, s, Y2, Y3]`, v5.1.0 default
+    deep-bulk-isolating octave pyramid) over ANY `OrderedField`. -/
+theorem n3_4band_y2_gated_bounds
+    {g0 g1 g2 g3 s : F}
+    (hg00 : (0 : F) ≤ g0) (hg01 : g0 ≤ 1)
+    (hg10 : (0 : F) ≤ g1) (hg11 : g1 ≤ 1)
+    (hg20 : (0 : F) ≤ g2) (hg21 : g2 ≤ 1)
+    (hg30 : (0 : F) ≤ g3) (hg31 : g3 ≤ 1)
+    (hs0 : (0 : F) ≤ s) (hs1 : s ≤ 1) :
+    let Y2 := qThirdNonic (qThirdNonic s)
+    let Y3 := qHalfNonic Y2
+    let phi := multiBandTelescoping [(g0, f0V3 s), (g1, s), (g2, Y2), (g3, Y3)]
+    (0 : F) ≤ phi ∧ phi ≤ 1 := by
+  have hc := n3_4band_chain_ordered hs0 hs1
+  apply multi_band_gated_bounds
+  exact ⟨hg00, hg01, hc.1, hg10, hg11, hc.2.1, hg20, hg21,
+    OF.le_trans hc.2.2.1 hc.2.2.2.1, hg30, hg31, hc.2.2.2.2.1, hc.2.2.2.2.2⟩
+
+end V51CubicNonicsField
+
+-- =============================================================================
+-- THEOREM V (v5.1): Exact Gram-Space Accumulation & Aspect-Ratio FLOP Crossover
+-- =============================================================================
+section V51GramSpaceAndCrossover
+
+variable {R : Type} [OCR : OrderedCommRing R]
+
+/-- Exact equivalence of `m × m` Gram-space polynomial accumulation `P_acc(s^2) * s`
+    with 4-band wavelet filtering. -/
+theorem gram_space_poly_accumulate_exact (g0 g1 g2 g3 H0 P1 P3 s : R) :
+    ((g0 - g1) * H0 + (g1 - g2) * 1 + (g2 - g3) * P1 + g3 * P3) * s =
+      multiBandFilter [(g0, H0 * s), (g1, s), (g2, P1 * s), (g3, P3 * s)] 0 := by
+  simp [multiBandFilter]; grind
+
+/-- Exact FLOP crossover between Gram-Space `N3` (`3 m^2 n + 20 m^3`) and X-Space `N3`
+    (`9 m^2 n + 6 m^3`): Gram-Space wins whenever `n / m ≥ 7 / 3` (`7 m ≤ 3 n`). -/
+theorem n3_gram_vs_xspace_crossover {m n : R} (hm : (0 : R) ≤ m) (haspect : 7 * m ≤ 3 * n) :
+    3 * m ^ 2 * n + 20 * m ^ 3 ≤ 9 * m ^ 2 * n + 6 * m ^ 3 := by
+  apply le_of_sub_nonneg
+  have heq : (9 * m ^ 2 * n + 6 * m ^ 3) - (3 * m ^ 2 * n + 20 * m ^ 3)
+      = 2 * m ^ 2 * (3 * n - 7 * m) := by grind
+  rw [heq]
+  exact OCR.mul_nonneg (OCR.mul_nonneg nonneg_two (pow_nonneg hm 2)) (sub_nonneg_of_le haspect)
+
+/-- Unconditional `≥ 2x` FLOP dominance of X-Space `N3` (`9 m^2 n + 6 m^3`) over cuBLAS NS5
+    (`20 m^2 n + 10 m^3`) for every aspect ratio `0 ≤ m ≤ n`. -/
+theorem n3_xspace_le_half_cublas_ns5 {m n : R} (hm : (0 : R) ≤ m) (hmn : m ≤ n) :
+    2 * (9 * m ^ 2 * n + 6 * m ^ 3) ≤ 20 * m ^ 2 * n + 10 * m ^ 3 := by
+  apply le_of_sub_nonneg
+  have heq : (20 * m ^ 2 * n + 10 * m ^ 3) - 2 * (9 * m ^ 2 * n + 6 * m ^ 3)
+      = 2 * m ^ 2 * (n - m) := by grind
+  rw [heq]
+  exact OCR.mul_nonneg (OCR.mul_nonneg nonneg_two (pow_nonneg hm 2)) (sub_nonneg_of_le hmn)
+
+end V51GramSpaceAndCrossover
+
+-- =============================================================================
+-- THEOREM W (v5.1): PSD 4x4 Covariance, Ledoit-Wolf Shrinkage & Nested-Span Gate
+-- =============================================================================
+section V51CovNestedSpan
+
+variable {R : Type} [OCR : OrderedCommRing R]
+
+/-- Rank-1 von Neumann difference outer-product quadratic form is unconditionally non-negative (PSD). -/
+theorem rank1_outer_psd_4 (c0 c1 c2 c3 d0 d1 d2 d3 : R) :
+    (0 : R) ≤ (c0 * d0 + c1 * d1 + c2 * d2 + c3 * d3) * (c0 * d0 + c1 * d1 + c2 * d2 + c3 * d3) :=
+  sq_nonneg _
+
+/-- Exact PSD preservation of diagonal-congruence Hierarchical EB covariance shrinkage:
+    `diag(θ) Σ_u diag(θ) + diag(1 - θ) Σ_pool diag(1 - θ) ≽ 0`. -/
+theorem eb_cov_congruence_psd
+    {qS qP : (R × R × R × R) → R} (hS : ∀ v, (0 : R) ≤ qS v) (hP : ∀ v, (0 : R) ≤ qP v)
+    (t0 t1 t2 t3 c0 c1 c2 c3 : R) :
+    (0 : R) ≤ qS (t0 * c0, t1 * c1, t2 * c2, t3 * c3)
+      + qP ((1 - t0) * c0, (1 - t1) * c1, (1 - t2) * c2, (1 - t3) * c3) :=
+  add_nonneg (hS _) (hP _)
+
+/-- Exact PSD preservation of Ledoit-Wolf diagonal covariance shrinkage
+    `(1 - λ) Σ + λ diag(v0, v1, v2, v3) ≽ 0` for any `λ ∈ [0, 1]` and `v_i ≥ 0`. -/
+theorem cov_diag_shrink_psd_4
+    {qS : (R × R × R × R) → R} (hS : ∀ v, (0 : R) ≤ qS v)
+    {lam v0 v1 v2 v3 : R} (hlam0 : (0 : R) ≤ lam) (hlam1 : lam ≤ 1)
+    (hv0 : (0 : R) ≤ v0) (hv1 : (0 : R) ≤ v1) (hv2 : (0 : R) ≤ v2) (hv3 : (0 : R) ≤ v3)
+    (c0 c1 c2 c3 : R) :
+    (0 : R) ≤ (1 - lam) * qS (c0, c1, c2, c3)
+      + lam * (v0 * (c0 * c0) + v1 * (c1 * c1) + v2 * (c2 * c2) + v3 * (c3 * c3)) := by
+  have hd : (0 : R) ≤ v0 * (c0 * c0) + v1 * (c1 * c1) + v2 * (c2 * c2) + v3 * (c3 * c3) :=
+    add_nonneg (add_nonneg (add_nonneg
+      (OCR.mul_nonneg hv0 (sq_nonneg c0))
+      (OCR.mul_nonneg hv1 (sq_nonneg c1)))
+      (OCR.mul_nonneg hv2 (sq_nonneg c2)))
+      (OCR.mul_nonneg hv3 (sq_nonneg c3))
+  exact add_nonneg (OCR.mul_nonneg (sub_nonneg_of_le hlam1) (hS _)) (OCR.mul_nonneg hlam0 hd)
+
+/-- Sign-safe contiguous-positive nested-span gate over `[(b_i, g_{k..i})]` for `i = k..3`:
+    stops immediately whenever any band in the span has non-positive alignment `b_i ≤ 0`. -/
+noncomputable def nestedSpanGate [DecidableLE R] : List (R × R) → R
+  | [] => 0
+  | (b, gSpan) :: rest => if b ≤ 0 then 0 else maxVal gSpan (nestedSpanGate rest)
+
+/-- Unconditional `[0, 1]` range preservation of `nestedSpanGate`. -/
+theorem nested_span_gate_bounds [DecidableLE R] :
+    ∀ (xs : List (R × R)),
+      (∀ p ∈ xs, (0 : R) ≤ p.2 ∧ p.2 ≤ 1) →
+      (0 : R) ≤ nestedSpanGate xs ∧ nestedSpanGate xs ≤ 1 := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro _
+    simp [nestedSpanGate]
+    exact ⟨OCR.le_refl 0, OCR.zero_le_one⟩
+  | cons p rest ih =>
+    intro hmem
+    rcases p with ⟨b, gSpan⟩
+    have hp := hmem (b, gSpan) (by simp)
+    have hrest := ih (fun q hq => hmem q (by simp [hq]))
+    simp [nestedSpanGate]
+    split
+    · exact ⟨OCR.le_refl 0, OCR.zero_le_one⟩
+    · unfold maxVal
+      split
+      · exact hrest
+      · exact hp
+
+/-- Exact zero-uphill-step property: whenever band `k` has `b ≤ 0`, `nestedSpanGate = 0`. -/
+theorem nested_span_zero_of_nonpos [DecidableLE R] {b g : R} {rest : List (R × R)} (hb : b ≤ 0) :
+    nestedSpanGate ((b, g) :: rest) = 0 := by
+  simp [nestedSpanGate, hb]
+
+/-- Strict non-fragmentation dominance: whenever `b > 0` (`¬(b ≤ 0)`), `nestedSpanGate ≥ g`. -/
+theorem nested_span_ge_single_band [DecidableLE R] {b g : R} {rest : List (R × R)} (hpos : ¬(b ≤ 0)) :
+    g ≤ nestedSpanGate ((b, g) :: rest) := by
+  simp [nestedSpanGate, hpos]
+  unfold maxVal
+  split
+  · assumption
+  · exact OCR.le_refl g
+
+/-- Exact RLVR zero-bulk invariance: when all span gates are `0`, `nestedSpanGate = 0`. -/
+theorem nested_span_zero_when_all_zero [DecidableLE R] :
+    ∀ (xs : List (R × R)), (∀ p ∈ xs, p.2 = 0) → nestedSpanGate xs = 0 := by
+  intro xs
+  induction xs with
+  | nil => intro _; rfl
+  | cons p rest ih =>
+    intro hmem
+    rcases p with ⟨b, gSpan⟩
+    have hg0 : gSpan = 0 := hmem (b, gSpan) (by simp)
+    have hr0 : nestedSpanGate rest = 0 := ih (fun q hq => hmem q (by simp [hq]))
+    simp [nestedSpanGate]
+    intro _
+    rw [hg0, hr0]
+    unfold maxVal
+    split <;> rfl
+
+end V51CovNestedSpan
+
+-- =============================================================================
+-- THEOREM X (v5.1): Distributed Split-Column Gram & fp16 Scale-Shift Invariance
+-- =============================================================================
+section V51DistributedGram
+
+variable {F : Type} [OF : OrderedField F]
+
+/-- Exact power-of-2 scale-shift invariance `(P * c^{-1}) * (c * X) = P * X` for `fp16` subnormal immunity. -/
+theorem fp16_scale_shift_exact {c P X : F} (hc : c ≠ 0) :
+    (P * OF.inv c) * (c * X) = P * X := by
+  have h1 : (P * OF.inv c) * (c * X) = (P * X) * (c * OF.inv c) := by grind
+  rw [h1, OF.mul_inv_cancel hc]; grind
+
+/-- List inner product `∑_i a_i * b_i`. -/
+def sumProd : List (F × F) → F
+  | [] => 0
+  | (a, b) :: rest => a * b + sumProd rest
+
+/-- Exact additive split-column Gram reduction justifying 1-`all_reduce` TP / FSDP2 Gram accumulation. -/
+theorem distributed_gram_split_exact (xs ys : List (F × F)) :
+    sumProd (xs ++ ys) = sumProd xs + sumProd ys := by
+  induction xs with
+  | nil => simp [sumProd]; grind
+  | cons p rest ih =>
+    rcases p with ⟨a, b⟩
+    simp [sumProd, ih]; grind
+
+end V51DistributedGram
+
+-- =============================================================================
+-- AXIOM AUDIT: Verify zero custom axioms across all 24 theorem families (A-X)
 -- =============================================================================
 #print axioms pOpt4_monotone_global
 #print axioms p_opt_unique_extremal
@@ -2641,5 +3227,29 @@ end V41EndToEndFieldSafety
 #print axioms wf_envelope_sign_safe_bounds
 #print axioms wf_envelope_prevents_spike_hollowing
 #print axioms v41_gated_filter_iter5_safety
+#print axioms qThird2048_shifted_E_exact
+#print axioms qHalf216_shifted_E_exact
+#print axioms n3_f0_from_shifted_E_exact
+#print axioms qThird2048_upper_defect_exact
+#print axioms qHalf216_upper_defect_exact
+#print axioms qThird2048_lower_sos_exact
+#print axioms qHalf216_lower_bernstein_exact
+#print axioms qThirdNonic_bounds_field
+#print axioms qHalfNonic_bounds_field
+#print axioms n3_4band_chain_ordered
+#print axioms n3_4band_gated_bounds
+#print axioms n3_4band_y2_gated_bounds
+#print axioms gram_space_poly_accumulate_exact
+#print axioms n3_gram_vs_xspace_crossover
+#print axioms n3_xspace_le_half_cublas_ns5
+#print axioms rank1_outer_psd_4
+#print axioms eb_cov_congruence_psd
+#print axioms cov_diag_shrink_psd_4
+#print axioms nested_span_gate_bounds
+#print axioms nested_span_zero_of_nonpos
+#print axioms nested_span_ge_single_band
+#print axioms nested_span_zero_when_all_zero
+#print axioms fp16_scale_shift_exact
+#print axioms distributed_gram_split_exact
 
 end WaveMuon

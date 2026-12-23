@@ -1,0 +1,515 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{enumitem}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black,
+  pdftitle={WaveMuon v5.1: Cubic-Stabilized Nonic Cascades, Fused Triton X-Space and Quantized Kernels, Covariance-Shrunk Nested-Span Gating, and Same-Hardware A100 Validation},
+  pdfauthor={VeloGH},
+  pdfsubject={Spectral Matrix Optimization for Pretraining, RLVR/GRPO, and Sparse MoE}
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\op}{\mathrm{op}}
+\newcommand{\fro}{\mathrm{F}}
+\newcommand{\polar}{\operatorname{polar}}
+\newcommand{\clip}{\operatorname{clip}}
+\newcommand{\sign}{\operatorname{sign}}
+
+\title{\Large\textbf{WaveMuon~v5.1: Cubic-Stabilized Nonic Cascades, Fused\\Triton X-Space \& Quantized Kernels, Covariance-Shrunk\\Nested-Span Gating, and Same-Hardware A100 Validation}}
+\author{VeloGH}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Spectral matrix optimizers based on Newton--Schulz polar orthogonalization (\textsc{Muon}, \textsc{Polar Express}) accelerate clean pretraining over \textsc{AdamW}, yet amplify noise singular directions into KL drift and collapse under low-SNR post-training (RLVR/GRPO). Prior manual band filters (\textsc{Pion}~\cite{fan2026pion}, \textsc{BulkBoost}~\cite{chaitanya2026bulkboost}, \textsc{Spectrally Targeted Muon}~\cite{goyal2026stm}) force contradictory spectral shapes per regime. Our \textsc{WaveMuon~v1--v5.0} series unified these regimes via distribution-free Temporal Cross-Alignment, Correlation-Exact Empirical-Bayes pooling, zero-overshoot tangent-quintic cascades, and compressed all-\texttt{int8} state, yet left four open bottlenecks: (i)~a 15-matmul 5-step \textsc{NS5} FLOP ceiling on wide/large Transformer matrices, (ii)~a $+34\%$ eager-PyTorch latency penalty when enabling \texttt{int8} momentum on 1.5B models ($434.6$~ms vs.\ $324.2$~ms on A100), (iii)~cross-band covariance fragmentation and paired-cadence spatial variance bias in 4-band gating, and (iv)~cross-hardware provenance caveats where v5.0 GPU RLVR/MoE runs were compared against saved A100 references.
+
+We introduce \textbf{\textsc{WaveMuon~v5.1.0}}, resolving all four bottlenecks with four new formally verified mathematical families and a fused Triton~\cite{tillet2019triton} systems engine:
+(1)~\emph{3-Step Cubic-Stabilized Nonic Cascade (\texttt{N3}) \& Unified Octave 4-Band Pyramid} (Theorem~\ref{thm:n3_cascade}), replacing 5 quintic iterations with three degree-9 shifted-residual steps $q_{1/3}^{(9)} \to q_{1/3}^{(9)} \to q_{1/2}^{(9)}$ that achieve $88.48\times$ origin slope, $\min_{[0.02,1]} Y_3 = 0.9693$, 27th-order cubic contraction ($|Y_3(1.05)-1|=1.45{\times}10^{-11}$), and exact 4-band ordering $0 \le F_0^{\mathrm{v3}}(s) \le s \le Y_2(s) \le Y_3(s) \le 1$;
+(2)~\emph{Dual-Path \texttt{N3} Execution: Fused \texttt{bf16} X-Space vs.\ Distributed Gram-Space} (Theorems~\ref{thm:gram_crossover}--\ref{thm:tp_gram}), pairing exact $n/m \ge 7/3$ Gram-space 1-\texttt{all\_reduce} packed lower-triangle reduction with an A100-profiled fused \texttt{bf16} X-Space fast path that avoids Gram-space condition-number squaring and \texttt{dual-fp16} overhead, beating \texttt{cuBLAS NS5} by \textbf{$1.535\times\text{--}1.735\times$} across large Transformer shapes;
+(3)~\emph{PSD $4{\times}4$-Covariance Hierarchical EB, Ledoit--Wolf Shrinkage~\cite{ledoit2004well}, \& Sign-Safe Nested-Span Gating} (Theorem~\ref{thm:nested_span}), eliminating cross-band fragmentation and bulk piggybacking while using every-step signed block-folded sketches ($r \le 64$ cap on MoE) and exact finite-horizon EMA $n_{\mathrm{eff}}$; and
+(4)~\emph{Single-Pass 128-Block Fused Triton Quantization Kernels} (\texttt{src/triton\_quant.py}), accelerating \texttt{int8} momentum + probe fusion by \textbf{$6.75\times\text{--}17.39\times$} and 152k-vocab \texttt{log2-uint8} Aux-\textsc{AdamW} by \textbf{$11.62\times$} over PyTorch eager, with \texttt{bf16}-scale momentum ($1.016$~B/param, $10^{-30}$ floor).
+
+We machine-check \textbf{185 standalone Lean~4 theorems} (174 public + 11 private across Families~A--X, zero \texttt{sorry}, zero warnings, 60 \texttt{\#print axioms}) and pass \textbf{79/79 deterministic CPU audit checks}. On a \textbf{single same-hardware NVIDIA A100-SXM4-80GB} benchmark (Tracks~0--3, \texttt{bf16}, zero cross-hardware mixing):
+(i)~\texttt{v51\_ph\_i8\_fused} runs \textbf{$1.45\times$ faster} than v5.0 \texttt{int8} on 1.5B ($299.9$ vs.\ $434.6$~ms, $2{,}082.6$~MB state---\textbf{$34\%$ smaller than \textsc{bitsandbytes}~\cite{dettmers2022bit} 8-bit \textsc{AdamW}}'s $3{,}136.5$~MB) and \textbf{beats vanilla \textsc{NS5} \textsc{Muon} on 7B} ($237.1$ vs.\ $268.1$~ms, \textbf{$1.13\times$ faster} with \textbf{$3.34\times$ smaller state});
+(ii)~on 3-seed 30M GPT pretraining, \texttt{v51\_ph} ranks \textbf{\#1 on \texttt{A1\_clean}} ($6.2858 \pm 0.0016$, PPL $536.9$, $-0.1264$ below ungated \texttt{muon\_n3\_ph}) and \texttt{v51\_as} ranks \textbf{\#1 on 16-expert Sparse MoE} ($7.3998 \pm 0.0203$);
+(iii)~on 60-step \textsc{Qwen2.5-1.5B} GRPO (base $62.50\%$), \textbf{\texttt{v51\_ph\_i8}} achieves \textbf{$78.91\%$ Pass@1} ($+16.41$~pp, $\Delta\text{NLL}=-0.0005$, $10.98$~GB train VRAM---\textbf{$+6.25$~pp \& $-1.00$~GB VRAM vs.\ \textsc{8-bit AdamW}}, $+7.82$~pp vs.\ \textsc{AdamW} fused, $+9.38$~pp vs.\ \textsc{NorMuon}, and \textbf{$+40.63$~pp vs.\ ungated \texttt{muon\_n3\_ph}} on the identical \texttt{N3} kernel), while \texttt{v51\_ph} survives the $3\times$-LR shock at \textbf{$55.47\%$} (\textbf{$+18.75$~pp} and $\sim 2\times$ lower KL than v5.0's $36.72\%$); and
+(iv)~on 6.9B 64-expert \textsc{OLMoE-1B-7B} native GPU $<40$~GiB \texttt{int8} GRPO ($0$~MB CPU offload, base $4.69\%$), \textbf{\texttt{v51\_as\_i8}} reaches \textbf{$19.53\%$ Pass@1} ($+3.91$~pp vs.\ \texttt{v5\_as\_i8}, \textbf{$2.73\times$ lower $\mathrm{KL}_{15}$} than \textsc{8-bit AdamW}'s $0.7077$, \textbf{$42\%$ smaller state} $8{,}121$ vs.\ $14{,}056$~MB, and \textbf{$5.53$~GiB lower live train VRAM} $33.45$ vs.\ $38.98$~GiB, $38.01$~GiB peak). Every honest trade-off---including $m=128$ launch overhead, raw step time vs.\ \textsc{AdamW}, \texttt{fp32} 4th-band cost, \textsc{OLMoE} \textsc{8-bit AdamW} parity, and CoT SFT format shift---is documented transparently.
+\end{abstract}
+
+% =============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Approximate polar orthogonalization via Newton--Schulz polynomials (\textsc{Muon}~\cite{jordan2024muon,bernstein2024old,liu2025muon}, \textsc{Polar Express}~\cite{amsel2025polar}) improves compute efficiency over \textsc{AdamW}~\cite{loshchilov2019adamw} in clean pretraining, but degrades severely in low-SNR reinforcement learning with verifiable rewards (RLVR/GRPO~\cite{shao2024deepseekmath,ruan2026agentic}) because uniform whitening ($\phi(s)\equiv 1$) amplifies pure-noise singular directions to unit norm. Recent spectral shaping methods address single regimes via fixed manual filters: \textsc{Pion}~\cite{fan2026pion} uses a fixed high-pass curve that rescues RLVR at pretraining cost, \textsc{BulkBoost}~\cite{chaitanya2026bulkboost} boosts bulk modes under an isotropic Marchenko--Pastur edge (hurting anisotropic noise and RLVR), and \textsc{Spectrally Targeted Muon}~\cite{goyal2026stm} splits around a hand-tuned threshold $\tau$. Complementary works analyze momentum pre-denoising~\cite{li2026denoise}, flat-spectrum dynamics~\cite{beneventano2026spectral}, row-norm control~\cite{lion2026muown}, polar soft-thresholding~\cite{becker2026sst}, dual-timescale gating~\cite{mastromichalakis2026echomuon}, and Frobenius-optimal shrinkage~\cite{gavish2017optimal,candes2013unbiased,bun2016rotational,benaych2012singular}.
+
+\paragraph{Four Open Bottlenecks After \textsc{WaveMuon~v5.0}.}
+Our prior \textsc{WaveMuon~v1--v5.0} series resolved the manual filter paradox through distribution-free Temporal Cross-Alignment, Correlation-Exact Hierarchical Empirical-Bayes pooling, 15-matmul tangent-quintic cascades (\texttt{safe\_3band}, \texttt{dyadic\_4band}), lower-triangle Triton \texttt{SYRK}, and sub-40~GiB \texttt{int8}/\texttt{log2-uint8} state compression. Yet four concrete gaps remained:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{5-Step \textsc{NS5} FLOP Ceiling on Wide \& Large Matrices:} Repeating quintic iterations required 15 matrix multiplications ($20m^2n + 10m^3$ FLOPs), leaving room for higher-degree cubic-stabilized nonic steps that cut FLOPs $\ge 2\times$ in X-space and even further in Gram-space for wide aspect ratios ($n/m \ge 7/3$).
+  \item \textbf{Eager PyTorch \texttt{int8} Quantization Overhead:} While v5.0 slashed 1.5B optimizer state to $2{,}071.8$~MB, its eager PyTorch dequantize/requantize passes added $+34\%$ latency on A100 ($434.6$~ms vs.\ $324.2$~ms for \texttt{fp32} momentum), penalizing memory-constrained users.
+  \item \textbf{Cross-Band Covariance Fragmentation \& Spatial-Cancellation Bias:} Treating 4 spectral bands independently under-detected weak coherent multi-band signals (fragmentation) while risking bulk piggybacking, and paired-cadence sketching still left spatial-tile cancellation variance on asymmetric localized spikes.
+  \item \textbf{Same-Hardware Experimental Rigor:} In v5.0, Tracks~2--3 evaluated \textsc{WaveMuon~v5.0} on Blackwell G4 against saved A100 references. Validating all baselines---\textsc{AdamW}, \textsc{8-bit AdamW}~\cite{dettmers2022bit}, \textsc{NorMuon}, \textsc{Muon} (\textsc{NS5} and kernel-matched \textsc{N3}), \textsc{WaveMuon~v5.0}, and \textsc{WaveMuon~v5.1.0}---side-by-side on the \emph{exact same} NVIDIA A100-SXM4-80GB eliminates hardware confounds completely.
+\end{enumerate}
+
+\paragraph{Contributions of \textsc{WaveMuon~v5.1.0}.}
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Four New Formally Verified Theorem Families (Section~\ref{sec:v51_theory}):} Binary-dyadic cubic-stabilized nonic cascade \texttt{N3} and unified octave 4-band pyramid (Theorem~\ref{thm:n3_cascade}, Family~U); exact Gram-space polynomial accumulation and $n/m \ge 7/3$ FLOP crossover (Theorem~\ref{thm:gram_crossover}, Family~V); PSD $4{\times}4$-covariance Hierarchical EB, Ledoit--Wolf shrinkage, and sign-safe nested-span gating (Theorem~\ref{thm:nested_span}, Family~W); and \texttt{fp16} power-of-2 scale-shift invariance plus 1-\texttt{all\_\allowbreak reduce} split-column Gram reduction (Theorem~\ref{thm:tp_gram}, Family~X).
+  \item \textbf{Fused \texttt{bf16} X-Space \texttt{N3} \& Single-Pass Triton Quantization (Section~\ref{sec:v51_systems}):} Six fused \texttt{N3} epilogue/\texttt{SYRK} kernels in \texttt{src/\allowbreak triton\_syrk.py} ($1.535\times\text{--}1.735\times$ standalone speedup vs.\ \texttt{cuBLAS NS5}) paired with three single-pass 128-block quantization kernels in \texttt{src/\allowbreak triton\_quant.py} ($6.75\times\text{--}17.39\times$ speedup; $11.62\times$ on 152k \texttt{Embed} Aux-\textsc{AdamW}), plus \texttt{bf16}-scale \texttt{int8} momentum ($1.016$~B/param, $10^{-30}$ floor).
+  \item \textbf{185 Standalone Lean~4 Theorems \& 79/79 Deterministic CPU Audit (Section~\ref{sec:lean_v51}):} Expanded from 150 to \textbf{185 standalone Lean~4 theorems} (174 public + 11 private across Families~A--X, zero \texttt{sorry}, zero warnings, 60 \texttt{\#print axioms}) and \textbf{79/79 CPU audit checks}.
+  \item \textbf{Same-Hardware A100-SXM4-80GB Validation Across Tracks~0--3 (Section~\ref{sec:experiments}):} Unconfounded side-by-side comparisons showing \texttt{v51\_ph\_i8\_fused} \emph{beating} vanilla \textsc{NS5} \textsc{Muon} on 7B ($237.1$ vs.\ $268.1$~ms, $3.34\times$ smaller state), \#1 clean pretraining and 16-expert MoE, \textbf{$78.91\%$ Pass@1} on 1.5B GRPO ($+6.25$~pp \& $-1.00$~GB VRAM vs.\ \textsc{8-bit AdamW}, $+40.63$~pp vs.\ ungated \texttt{muon\_n3\_ph}), $+18.75$~pp shock survival over v5.0, and native $<40$~GiB 6.9B \textsc{OLMoE} GRPO ($33.45$~GiB train / $38.01$~GiB peak, $2.73\times$ lower KL than \textsc{8-bit AdamW})---alongside every honest trade-off.
+\end{itemize}
+
+% =============================================================================
+\section{Foundations Retained from \textsc{WaveMuon~v1--v5.0}}
+\label{sec:foundations}
+
+To keep this manuscript self-contained, we recall the verified foundations retained from \textsc{WaveMuon~v1--v5.0} (Lean~4 Families~A--T):
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Dual-Geometry Water-Filling (Thm~D):} Maximizing $\mathcal{D}(\phi)=\sum_i(\phi_i c_i - \frac{h_i}{2}\phi_i^2) - \frac{L_\op}{2}\max_i \phi_i^2$ yields $\phi_i^* = \sign(c_i)\min(|c_i|/h_i, R^*)$, giving an $(L_\op+mL_\fro)/(L_\op+rL_\fro)\to m/r$ advantage on rank-$r$ signals buried in $m$-dimensional noise.
+  \item \textbf{Distribution-Free Temporal Cross-Alignment (Thm~E):} Probing $\hat{b}_{t,k}=\langle G_t, D_k(M_{t-1})\rangle_\fro$ \emph{before} incorporating $G_t$ into $M_{t-1}$ satisfies $\E[\hat{b}_{t,k}\mid\mathcal{F}_{t-1}]=\langle\nabla L(W_t), D_k(M_{t-1})\rangle_\fro$ under arbitrary Kronecker-anisotropic noise, avoiding isotropic Matrix Stein bias.
+  \item \textbf{Schatten-8 Normalization \& Step-1 Cubic--Quintic High-Pass (Thms~A--C, J):} Normalizing $X_0 = M/(\epsilon_s \|M\|_{S_8})$ bounds $s_i \in [0,1]$ without power iteration. Computing $A_0 = X_0 X_0^\top$, $A_0^2 = A_0 A_0$, and $F_0^{\mathrm{v3}} = (2A_0 - A_0^2)X_0 = 2s^3 - s^5$ isolates a cubic high-pass band with $200\times$ stronger small-$s$ attenuation than linear $s$.
+  \item \textbf{Correlation-Exact EB, Thresholded James--Stein, \& Streaming Safety (Thms~H--T):} \textsc{WaveMuon~v5.1.0} retains von~Neumann detrended variance, $\chi_1^2$-thresholded James--Stein gating ($\tau_0=1.0$, zeroing $84.1\%$ of zero-mean noise draws), Correlation-Exact Hierarchical EB (canceling shared-batch correlation $\rho$), depth-4 MLP pooling, quarter-power bounded energy balancing, warm-started $\sqrt{H}$ per-head capping, lag-1 overshoot braking, safe \texttt{log2-uint8} Aux-\textsc{AdamW} \texttt{exp\_avg\_sq}, and 2-buffer streaming telescoping.
+\end{enumerate}
+
+% =============================================================================
+\section{\textsc{WaveMuon~v5.1.0}: Mathematical Theory}
+\label{sec:v51_theory}
+
+All new algebraic, spectral, PSD covariance, and distributed reduction results are formalized in Lean~4 Families~U--X of \texttt{lean/WaveMuon.lean} over arbitrary \texttt{OrderedCommRing} and \texttt{OrderedField} types.
+
+\subsection{3-Step Cubic-Stabilized Nonic Cascade (\texttt{N3}) \& Octave 4-Band Pyramid}
+\label{sec:n3_theory}
+
+Instead of five degree-5 Newton--Schulz iterations, \texttt{N3} composes three \emph{degree-9} odd shifted-residual polynomials parameterized by $E = 1 - x^2$ (matrix form $E_k = I - A_k$, $A_k = X_k X_k^\top$), allowing every step to carry both a double tangency node ($t = \frac{1}{3}$ or $\frac{1}{2}$) and a \emph{triple root} $(1 - x)^3$ at $x = 1$.
+
+\begin{definition}[Binary-Dyadic Cubic-Stabilized Nonics]
+Define the two cleared-denominator degree-9 odd polynomials
+\begin{align}
+  q_{1/3}^{(9)}(x) &:= \frac{1}{2048}\bigl(10131x - 45004x^3 + 90354x^5 - 77004x^7 + 23571x^9\bigr), \label{eq:qthird}\\
+  q_{1/2}^{(9)}(x) &:= \frac{1}{216}\bigl(781x - 2054x^3 + 3177x^5 - 2344x^7 + 656x^9\bigr). \label{eq:qhalf}
+\end{align}
+The 3-step \texttt{N3} cascade sets $Y_1(s) = q_{1/3}^{(9)}(s)$, $Y_2(s) = q_{1/3}^{(9)}(Y_1(s))$, and $Y_3(s) = q_{1/2}^{(9)}(Y_2(s))$.
+\end{definition}
+
+Note that $q_{1/3}^{(9)}$ uses an exact power-of-2 denominator $2048 = 2^{11}$ (\texttt{N3\_D3\_THIRD} $= -135/16$, \texttt{N3\_D4\_THIRD} $= 23571/2048$), and $q_{1/2}^{(9)}$ uses exact integer coefficients over $216 = 2^3 \cdot 3^3$ (\texttt{N3\_D3\_HALF} $= -35/27$, \texttt{N3\_D4\_HALF} $= 82/27$).
+
+\begin{theorem}[N3 Shifted-Residual Form, Zero-Overshoot, \& Octave 4-Band Safety \textnormal{(Lean~4 Thm~U)}]
+\label{thm:n3_cascade}
+Let $E := 1 - x^2$. Over any \texttt{OrderedCommRing} $R$ and any \texttt{OrderedField} $F$:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Exact Shifted-Residual \& High-Pass Identities:}
+  \begin{align}
+    2048\,q_{1/3}^{(9)}(x) &= x\bigl(2048 + 1024E + 768E^2 - 17280E^3 + 23571E^4\bigr), \\
+    216\,q_{1/2}^{(9)}(x)  &= x\bigl(216 + 108E + 81E^2 - 280E^3 + 656E^4\bigr), \\
+    F_0^{\mathrm{v3}}(x)   &= 2x^3 - x^5 = (1 - E^2)\,x,
+  \end{align}
+  so $F_0^{\mathrm{v3}}$ is extracted at \emph{zero extra matmuls} from $E_0^2$ already computed for $R_0$.
+  \item \textbf{Exact Triple-Root $(1-x)^3$ Upper-Defect Certificates:}
+  \begin{align}
+    2048 - 2048\,q_{1/3}^{(9)}(x) &= (1-x)^3(3x-1)^2\bigl(2619x^4 + 9603x^3 + 13269x^2 + 8301x + 2048\bigr), \\
+    216 - 216\,q_{1/2}^{(9)}(x)   &= (1-x)^3(2x-1)^2\bigl(164x^4 + 656x^3 + 1013x^2 + 731x + 216\bigr).
+  \end{align}
+  Every factor is non-negative on $[0,1]$, yielding zero overshoot and $3^3 = 27\text{th}$-order cubic contraction near $x=1$ ($|Y_3(1.05)-1|=1.45{\times}10^{-11}$, $|Y_3(1.02)-1|=0$ in \texttt{float64}).
+  \item \textbf{Exact SOS \& Bernstein Lower-Increment Certificates:} On $[0,1]$,
+  \begin{align}
+    25\bigl(2048\,q_{1/3}^{(9)}(x) - 2048x\bigr) &= x(1-x^2)\bigl(2619(1-x^2)(15x^2-8)^2 + (343x^2-185)^2 \nonumber\\[-1pt]
+      &\quad + 341x^4 + 61x^2 + 234\bigr) \ge 0, \\
+    216\,q_{1/2}^{(9)}(x) - 216x &= x(1-x^2)\bigl(565(1-x^2)^3 + 206x^2(1-x^2)^2 \nonumber\\[-1pt]
+      &\quad + 405x^4(1-x^2) + 108x^6\bigr) \ge 0.
+  \end{align}
+  Hence $x \le q_{1/3}^{(9)}(x) \le 1$ and $x \le q_{1/2}^{(9)}(x) \le 1$ identically for all $x \in [0,1]$.
+  \item \textbf{End-to-End Octave 4-Band Pyramid (\texttt{n3\_4band\_y2\_gated\_bounds}):} For every $s \in [0,1]$,
+  \begin{equation}
+    0 \le F_0^{\mathrm{v3}}(s) \le s \le Y_1(s) \le Y_2(s) \le Y_3(s) \le 1.
+  \end{equation}
+  For any gates $g_0,g_1,g_2,g_3 \in [0,1]$, the default deep-bulk-isolating octave pyramid $[F_0^{\mathrm{v3}}, s, Y_2, Y_3]$ (non-negative bands $D_0 = F_0^{\mathrm{v3}}$, $D_1 = s - F_0^{\mathrm{v3}}$, $D_2 = Y_2 - s$, $D_3 = Y_3 - Y_2$) satisfies $0 \le \Phi_g(s) \le 1$ unconditionally.
+\end{enumerate}
+\end{theorem}
+
+Table~\ref{tab:n3_compare} and Figure~\ref{fig:v51_theory_cpu}a--b contrast \texttt{N3} against earlier \textsc{WaveMuon} cascades. \texttt{N3} attains $88.48\times$ origin slope ($4.9468^2 \times 3.6157$) in only 3 steps, lifts $\min_{[0.02,1]} Y_3$ to $0.9693$ (vs.\ $0.7685$ for \texttt{v3/v4}), and keeps $|Y_3(1.05)-1| = 1.45{\times}10^{-11}$.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccl@{}}
+\toprule
+\textbf{Cascade} & \textbf{Steps} & \textbf{Bands} & \textbf{Origin Slope} & \textbf{$\min_{[0.02,1]}\Phi$} & \textbf{X-Space FLOPs} & \textbf{Overshoot Edge ($s=1.05$)} \\
+\midrule
+\textsc{WaveMuon~v3/v4} ($p_{\mathrm{opt}}^{\circ 5}$) & 5 & 3 & $57.67\times$ & $0.7685$ & $20m^2n + 10m^3$ & Monotone, slow lift \\
+\textsc{WaveMuon~v5.0} \texttt{safe\_3band} & 5 & 3 & $96.61\times$ & $0.9740$ & $20m^2n + 10m^3$ & Stable to $s \approx 1.02$ \\
+\textsc{WaveMuon~v5.0} \texttt{dyadic\_4band} & 5 & 4 & $81.00\times$ & $0.9660$ & $20m^2n + 10m^3$ & Stable to $s \approx 1.02$ \\
+\textbf{\textsc{WaveMuon~v5.1} \texttt{N3} (default)} & \textbf{3} & \textbf{4} & $\mathbf{88.48\times}$ & $\mathbf{0.9693}$ & $\mathbf{9m^2n + 6m^3}$ & \textbf{27th-order ($1.45{\times}10^{-11}$)} \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Spectral comparison of \textsc{WaveMuon} cascades. \texttt{N3} cuts X-space FLOPs by $>2\times$ vs.\ 5-step quintic cascades ($9m^2n+6m^3$ vs.\ $20m^2n+10m^3$) while delivering 4 exact non-negative bands and 27th-order cubic contraction up to $s=1.05$.}
+\label{tab:n3_compare}
+\end{table}
+
+\subsection{Gram-Space Accumulation, Aspect-Ratio Crossover, \& 1-\texorpdfstring{\texttt{all\_reduce}}{all\_reduce} Distributed Split}
+\label{sec:gram_theory}
+
+Because each \texttt{N3} update multiplies on the left by a polynomial $R_k(A_k)$ in the $m{\times}m$ Gram matrix $A_k = X_k X_k^\top$, the entire 4-band filtered output and its right-commuting sketches can be accumulated purely in $m{\times}m$ Gram space with \emph{only one} final $m{\times}n$ GEMM $P_{\mathrm{acc}} X_0$.
+
+\begin{theorem}[Gram Accumulation, FLOP Crossover, \& Distributed Split \textnormal{(Lean~4 Thms~V \& X)}]
+\label{thm:gram_crossover}
+\label{thm:tp_gram}
+For any matrix $X_0 \in \R^{m\times n}$ ($m \le n$) and gates $g_0,g_1,g_2,g_3$:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Exact Gram Accumulation (\texttt{gram\_space\_poly\_accumulate\_exact}):}
+  \begin{multline}
+    \bigl((g_0{-}g_1)H_0 + (g_1{-}g_2)I + (g_2{-}g_3)P_2 + g_3 P_3\bigr)\,s \\
+    = \mathrm{multiBandFilter}\bigl([(g_0, H_0 s),(g_1, s),(g_2, P_2 s),(g_3, P_3 s)], 0\bigr).
+  \end{multline}
+  \item \textbf{Exact Gram-vs-X FLOP Crossover (\texttt{n3\_gram\_vs\_xspace\_crossover}):} Comparing Gram-space \texttt{N3} ($3m^2n + 20m^3$ FLOPs) against X-space \texttt{N3} ($9m^2n + 6m^3$ FLOPs),
+  \begin{equation}
+    (9m^2n + 6m^3) - (3m^2n + 20m^3) = 2m^2(3n - 7m) \ge 0 \iff \frac{n}{m} \ge \frac{7}{3}.
+  \end{equation}
+  \item \textbf{Unconditional $\ge 2\times$ X-Space Dominance vs.\ \textsc{NS5} (\texttt{n3\_xspace\_le\_half\_cublas\_ns5}):} For all $0 \le m \le n$,
+  \begin{equation}
+    2(9m^2n + 6m^3) \le 20m^2n + 10m^3.
+  \end{equation}
+  \item \textbf{\texttt{fp16} Scale-Shift \& Split-Column TP/FSDP2 Exactness (Family~X):} For any $c \neq 0$, $(P c^{-1})(c X) = P X$ (we use exact power-of-2 $c = 2^6 = 64$ for subnormal immunity at 70B--405B scale). For any column-sharded matrix $X = [X^{(0)} \mid X^{(1)}]$, the global Gram matrix decomposes additively as $XX^\top = X^{(0)}{X^{(0)}}^\top + X^{(1)}{X^{(1)}}^\top$ (\texttt{distributed\_gram\_split\_exact}), enabling \emph{one} packed lower-triangle \texttt{all\_reduce} of $\frac{m(m+1)}{2}$ floats instead of full-matrix communication.
+\end{enumerate}
+\end{theorem}
+
+\subsection{PSD \texorpdfstring{$4{\times}4$}{4x4}-Covariance EB, Ledoit--Wolf Shrinkage, \& Nested-Span Gating}
+\label{sec:nested_theory}
+
+To prevent 4-band fragmentation (where four weak positive bands individually fall near the $\chi_1^2$ floor $\tau_0=1.0$ yet jointly carry strong SNR) \emph{without} letting pure-noise bulk bands piggyback on a strong spike, \textsc{WaveMuon~v5.1.0} tracks the full $4{\times}4$ temporal probe covariance $\widehat{\Sigma} \in \R^{4\times 4}$ via rank-1 von~Neumann differences $d_t = b_t - b_{t-1}$ and evaluates contiguous-positive span statistics.
+
+\begin{theorem}[PSD Covariance Shrinkage \& Sign-Safe Nested-Span Gate \textnormal{(Lean~4 Thm~W)}]
+\label{thm:nested_span}
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{PSD Preservation:} Every rank-1 von~Neumann outer product $d_t d_t^\top$ is PSD (\texttt{rank1\_\allowbreak outer\_\allowbreak psd\_4}). Diagonal-congruence Hierarchical EB pooling
+  $\mathrm{diag}(\theta)\Sigma_u\mathrm{diag}(\theta) + \mathrm{diag}(1{-}\theta)\Sigma_{\mathrm{pool}}\mathrm{diag}(1{-}\theta) \succeq 0$
+  preserves PSD unconditionally (\texttt{eb\_\allowbreak cov\_\allowbreak congruence\_\allowbreak psd}), as does Ledoit--Wolf~\cite{ledoit2004well} shrinkage $\Sigma_{\mathrm{reg}} = (1{-}\lambda)\Sigma + \lambda\,\mathrm{diag}(\Sigma) \succeq 0$ for $\lambda = \min(1, 4/\max(\mathrm{pc},1))$ (\texttt{cov\_\allowbreak diag\_\allowbreak shrink\_\allowbreak psd\_4}).
+  \item \textbf{Contiguous-Positive Nested-Span Gate:} For each band $k \in \{0,1,2,3\}$, define recursively
+  \begin{equation}
+    \mathrm{nestedSpanGate}\bigl([(b_k, g_{k..k}), \dots, (b_3, g_{k..3})]\bigr) :=
+    \begin{cases} 0 & \text{if } b_k \le 0,\\ \max\!\bigl(g_{k..k},\; \mathrm{nestedSpanGate}(k{+}1..3)\bigr) & \text{otherwise,} \end{cases}
+  \end{equation}
+  where span gate $g_{k..j} = (z_{k..j}^2{-}\tau_{k..j})_+ / \bigl((z_{k..j}^2{-}\tau_{k..j})_+ + c_{0,k..j}\bigr)$ uses Bonferroni floor $\tau_{k..j} = \tau_0 + (j{-}k)\tau_{\mathrm{step}}$ ($\tau_{\mathrm{step}}=1.0$). Then: (a)~every gate lies in $[0,1]$ (\texttt{nested\_\allowbreak span\_\allowbreak gate\_\allowbreak bounds}); (b)~any non-positive band immediately yields $0$ (zero uphill step and zero bulk piggybacking, \texttt{nested\_\allowbreak span\_\allowbreak zero\_\allowbreak of\_\allowbreak nonpos}); (c)~whenever $b_k > 0$, the gate dominates the single-band gate ($\ge g_{k..k}$, \texttt{nested\_\allowbreak span\_\allowbreak ge\_\allowbreak single\_\allowbreak band}); and (d)~when all span gates are $0$, the output is identically $0$ (\texttt{nested\_\allowbreak span\_\allowbreak zero\_\allowbreak when\_\allowbreak all\_\allowbreak zero}).
+\end{enumerate}
+\end{theorem}
+
+We pair Theorem~\ref{thm:nested_span} with three statistical refinements in \texttt{WaveMuonV51}: (i)~\emph{every-step signed block-folded sketching} (\texttt{paired\_sketch=False}, $\mathrm{vc}=\mathrm{pc}$), eliminating asymmetric spatial-tile cancellation bias and capping MoE sketch rank at $r \le 64$; (ii)~\emph{exact finite-horizon EMA $n_{\mathrm{eff}}$} (e.g.\ $34.75$ vs.\ asymptotic $39.0$ at $\mathrm{pc}=40, d=0.95$); and (iii)~\emph{immediate lag-1 overshoot braking} (\texttt{overshoot\_deadzone=0.0} default, opt-in \texttt{0.15}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig16_v5_1_theory_and_cpu.pdf}
+  \caption{\textbf{\textsc{WaveMuon~v5.1.0} Theory and Controlled 3-Seed CPU Ablation.} (a)~3-step \texttt{N3} nonic cascade vs.\ \textsc{NS5} and v5.0 cascades: $88.48\times$ origin slope, zero overshoot on $[0,1]$, and 27th-order cubic contraction ($|Y_3(1.05)-1|=1.45{\times}10^{-11}$). (b)~Unified octave 4-band pyramid $0 \le F_0 \le s \le Y_2 \le Y_3 \le 1$ isolating mid-rank ($D_2$) from deep MP bulk ($D_3$). (c)~3-seed CPU ablation on \texttt{R2} Corr-RLVR and \texttt{R2\_3xLR}: ungated \texttt{Muon\_N3} amplifies forgetting ($79\%$ of \textsc{AdamW}), whereas \texttt{V51\_full} cuts \texttt{R2\_3xLR} forgetting \textbf{$10.2\times$ vs.\ \textsc{AdamW}}.}
+  \label{fig:v51_theory_cpu}
+\end{figure}
+
+% =============================================================================
+\section{\textsc{WaveMuon~v5.1.0}: Fused Triton Systems Architecture}
+\label{sec:v51_systems}
+
+\paragraph{Key A100 Profiling Discovery: X-Space \texttt{bf16} vs.\ Gram-Space \texttt{dual-fp16}.}
+Although Gram-space \texttt{N3} holds the asymptotic FLOP advantage for $n/m \ge 7/3$, profiling on A100-SXM4-80GB revealed why naive Gram-space \texttt{N3} initially trailed \textsc{NS5} ($446$~ms vs.\ $286$~ms on 1.5B): squaring $R_0$ into $A_1 = R_0^2 A_0$ amplifies condition numbers by $4.95^2 = 24.5\times$, causing single-\texttt{fp16} ($\sigma_{\max}=2.64$) and \textsc{TF32} ($\sigma_{\max}=1.39$) to lose contraction on $200{:}1$ outlier spectra and forcing \texttt{dual-fp16} ($3\times$ \texttt{tl.dot}, $7.5\times$ slower than \texttt{fp16}). Conversely, \textbf{X-space \texttt{bf16} \texttt{N3}} recomputes $A_k = X_k X_k^\top$ freshly from linear $X_k$ (preserving \texttt{fp32}'s full 8-bit exponent range), maintaining $\sigma_{\max} \le 1.0044$ across all shapes and adversarial stress cases with \emph{zero} \texttt{dual-fp16} overhead. Consequently, \texttt{n3\_filtration\_v5\_1} automatically routes:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Single-GPU CUDA (\texttt{force\_path=None}, \texttt{dist\_mode != "tp\_gram"}):} Fused \texttt{bf16} X-Space \texttt{N3} (\texttt{n3\_\allowbreak xspace\_\allowbreak filtration\_\allowbreak v5\_1}), with a \texttt{pure\_polar=True} fast path for \texttt{muon\_n3\_kernel} skipping $F_0$ and accumulator allocation completely.
+  \item \textbf{Distributed TP/FSDP2 (\texttt{dist\_mode="tp\_gram"}) / Wide CPU:} Gram-Space \texttt{N3} (\texttt{n3\_\allowbreak gram\_\allowbreak filtration\_\allowbreak v5\_1}) with power-of-2 $2^6$ scale shift, max-normalized $A_{\mathrm{raw}}$, selective Step-0 \texttt{dual-fp16}, and \texttt{bf16}/\texttt{fp16} Tensor-Core sketch projections (eliminating two $5.24$~GB \texttt{fp32} copies and accidental $19.5$~TFLOPS SGEMM fallbacks when \texttt{allow\_tf32=False}).
+\end{itemize}
+
+\paragraph{Six Fused \texttt{N3} Triton Kernels \& Three Single-Pass Quantization Kernels.}
+To eliminate intermediate HBM round-trips and \texttt{I\_m} allocations in X-space \texttt{N3}, \texttt{src/\allowbreak triton\_syrk.py} implements six fused CUDA Triton kernels: \texttt{batched\_\allowbreak syrk\_\allowbreak I\_\allowbreak minus} ($E = I{-}XX^\top$), \texttt{batched\_\allowbreak syrk\_\allowbreak E2\_\allowbreak U} ($E^2, U = d_3 E + d_4 E^2$), \texttt{batched\_\allowbreak comm\_\allowbreak n3\_\allowbreak R} ($R = I + \frac{1}{2}E + \frac{3}{8}E^2 + E^2 U$), \texttt{batched\_\allowbreak n3\_\allowbreak step0\_\allowbreak prep} (fused $E_0, E_0^2, U_0, H_0$), \texttt{batched\_\allowbreak scale\_\allowbreak to\_\allowbreak dtype}, and \texttt{batched\_\allowbreak weighted\_\allowbreak sum2}.
+
+To erase v5.0's eager-\texttt{int8} latency penalty, \texttt{src/\allowbreak triton\_quant.py} provides three single-pass 128-block fused Triton kernels:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \texttt{fused\_\allowbreak int8\_\allowbreak mom\_\allowbreak nesterov}: Fuses \texttt{int8} momentum dequantization (\texttt{bf16} or \texttt{fp32} scale, $10^{-30}$ floor), EMA update, symmetric \texttt{int8} requantization, and Nesterov lookahead $M_{\mathrm{eff}}$ in one pass with strided-$G$ support (zero-copy pre-transposed tall matrices).
+  \item \texttt{fused\_int8\_mom\_probe\_nesterov}: Zero-atomic CTA $K$-tiling kernel fusing the above with the signed block-folded sketch probe $Z_{\mathrm{fold}} = \sum_k \sigma_{\mathrm{prev}}[b,k]\,G_k$ directly in registers (supporting shared $(K,)$ and heterogeneous per-unit $(B,K)$ MoE signs).
+  \item \texttt{fused\_aux\_adamw\_int8\_log\_u8}: Single-pass 128-block Aux-\textsc{AdamW} for 2D embeddings/\texttt{lm\_head} fusing symmetric \texttt{int8} \texttt{exp\_avg}, exact-zero \texttt{log2-uint8} \texttt{exp\_avg\_sq}, decoupled weight decay, and in-place parameter update.
+\end{enumerate}
+
+\begin{algorithm}[t]
+\caption{\textsc{WaveMuon~v5.1.0} Step (Single-GPU Fused \texttt{bf16} X-Space \texttt{N3} + Optional Triton \texttt{int8})}
+\label{alg:v51}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Batched gradient $G_t \in \R^{B\times m\times n}$ ($m\le n$, pre-transposed), quantized or \texttt{fp32} momentum $M_{t-1}$, previous signed block-folded sketches $Y_{t-1}\in\R^{4\times B\times m\times r}$, \texttt{pc}, previous $4{\times}4$ covariance $\widehat{\Sigma}$, EMA mean $\bar{b}$.
+\State \textbf{Probe \& Update Momentum (single pass):} If \texttt{mom\_int8}, launch \texttt{fused\_int8\_mom\_probe\_nesterov} to compute $(M_t, M_{\mathrm{eff}}, Z_t)$ in registers; else update $M_t$, $M_{\mathrm{eff}}$ and fold $Z_t$.
+\State \textbf{Scale-Stationary Cross-Alignment:} For $k\in\{0..3\}$, compute $b_{t,k} = \langle Z_t, Y_{t-1,k}\rangle_\fro / s_{\mathrm{scale}}$ ($\mathcal{F}_{t-1}$-measurable).
+\State \textbf{PSD $4{\times}4$-Cov EB + Nested-Span Gating (Thm~\ref{thm:nested_span}):} Update rank-1 von~Neumann outer product into $\widehat{\Sigma}$; apply Hierarchical EB diagonal-congruence pooling and Ledoit--Wolf shrinkage $\lambda=\min(1,4/\max(\mathrm{pc},1))$; compute contiguous-positive Bonferroni nested-span gates $g_t\in[0,1]^4$ using exact finite-horizon EMA $n_{\mathrm{eff}}$ and lag-1 overshoot brake.
+\State \textbf{Telescoping Weights:} $w = [g_0{-}g_1,\; g_1{-}g_2,\; g_2{-}g_3,\; g_3]$.
+\State \textbf{Fused \texttt{N3} Filtration (Thm~\ref{thm:n3_cascade}, 3 steps):} On single-GPU CUDA, run fused \texttt{bf16} X-Space \texttt{N3}: compute $A_0, A_0^2$, Schatten-8 norm, fused \texttt{batched\_n3\_step0\_prep} $\to (E_0, E_0^2, U_0, H_0)$, accumulate $F_0 = H_0 X_0$ and $X_0$, apply $R_0 \to Y_1$, $R_1 \to Y_2$, $R_2 \to Y_3$ via \texttt{batched\_syrk\_I\_minus}, \texttt{batched\_syrk\_E2\_U}, and \texttt{batched\_comm\_n3\_R}, streaming $U_t$ and next sketches $Y_t$. (For \texttt{dist\_mode="tp\_gram"}, route to Gram-Space \texttt{N3} with 1 packed lower-triangle \texttt{all\_reduce}.)
+\State \textbf{Update:} Apply RMS scaling, optional $\sqrt{H}$ per-head cap, decoupled weight decay, and $W_t \leftarrow W_{t-1} - \eta U_t$.
+\end{algorithmic}
+\end{algorithm}
+
+% =============================================================================
+\section{Formal Verification: 185 Lean~4 Theorems \& 79/79 CPU Audit}
+\label{sec:lean_v51}
+
+\texttt{lean/WaveMuon.lean} (pinned \texttt{leanprover/lean4:v4.37.1}, zero external library dependencies) compiles with exit code~0, \textbf{zero \texttt{sorry}}, \textbf{zero warnings}, and \textbf{185 machine-checked theorems/lemmas} (174 public + 11 private) across 24 theorem families (A--X), verified by \textbf{60 \texttt{\#print axioms}} checks depending exclusively on Lean's three standard axioms (\texttt{propext}, \texttt{Classical.choice}, \texttt{Quot.sound}). Table~\ref{tab:lean_summary} summarizes the four new v5.1.0 families alongside the retained v1--v5.0 base.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcl@{}}
+\toprule
+\textbf{Lean~4 Families} & \textbf{Scope} & \textbf{Representative Machine-Checked Guarantees} \\
+\midrule
+A--P (v1--v4.1) & Base & $p_{\mathrm{opt}}$ extremality, Schatten-8, Water-Filling, Stein bias, EB, \texttt{block\_fold} \\
+Q--T (v5.0) & v5.0 & $q_{1/2}$ SOS, 25th-deg.\ $B_{1/2}$, 4-band streaming, LM-Kronecker, WF envelope \\
+\textbf{U (v5.1.0)} & 16+7 priv. & \texttt{qThird2048}/\texttt{qHalf216} $(1{-}x)^3$ \& SOS/Bernstein certs, \texttt{n3\_4band\_y2\_gated\_bounds} \\
+\textbf{V (v5.1.0)} & 3 pub. & \texttt{gram\_space\_poly\_accumulate\_exact}, $n/m\ge 7/3$ crossover, $\ge 2\times$ vs.\ \textsc{NS5} \\
+\textbf{W (v5.1.0)} & 7 pub. & PSD outer/EB/Ledoit--Wolf shrinkage, \texttt{nestedSpanGate} bounds \& zero-uphill \\
+\textbf{X (v5.1.0)} & 2 pub. & \texttt{fp16\_scale\_shift\_exact} ($2^6$), \texttt{distributed\_gram\_split\_exact} \\
+\midrule
+\textbf{Total (A--X)} & \textbf{185 thms} & \textbf{174 public + 11 private, 0 \texttt{sorry}, 0 warnings, 60 \texttt{\#print axioms}} \\
+\bottomrule
+\end{tabular}
+\caption{Summary of standalone Lean~4 formalization (\texttt{lean/WaveMuon.lean}). All 35 new v5.1.0 theorems (28 public + 7 private across Families~U--X) plus all 150 retained v1--v5.0 theorems (146 public + 4 private across Families~A--T) compile with strictly standard axioms.}
+\label{tab:lean_summary}
+\end{table}
+
+In addition, \texttt{src/verify\_all.py} passes \textbf{79/79 deterministic CPU audit checks}, including ten new v5.1.0 checks (Section~9.1--9.10): (9.1)~\texttt{N3} ordering, $\min_{[0.02,1]}=0.9693$, and 27th-order $s=1.08$ safety; (9.2)~simulated \texttt{dual-fp16} adversarial stress ($200{:}1$ outlier, $10^{-13}\text{--}10^{-3}$, 70B subnormal $10^{-6}$); (9.3)~Gram-\texttt{N3} vs.\ X-\texttt{N3} vs.\ \texttt{fp64} SVD parity ($<10^{-5}$); (9.4)~2-shard TP column-split packed lower-triangle Gram parity (packed size $2080$, max diff $1.49{\times}10^{-7}$); (9.5)~$4{\times}4$-cov nested-span gate, zero bulk piggybacking, exact EMA $n_{\mathrm{eff}}$, and \texttt{ph\_rms\_cap} dead-vector recovery; (9.6)~30-seed spatial-cancellation null rejection ($P(g=0)\ge 0.75$); (9.7)~dense/per-head bucketed parity \& depth-4 PSD \texttt{cov\_pool\_depth}; (9.8)~heterogeneous 2D MoE bucketed parity + $r \le 64$ cap; (9.9)~\texttt{bf16}-scale \texttt{mom\_int8} ($1.016$~B/param, $<2\%$ rel.\ err.\ across $10^{-13}\text{--}10^{-3}$) + \texttt{bfloat16} \texttt{load\_state\_dict()} resume; and (9.10)~\texttt{WaveMuonV51.from\_model} \& \texttt{mode="muon\_n3"} end-to-end smoke test.
+
+% =============================================================================
+\section{Empirical Evaluation}
+\label{sec:experiments}
+
+All GPU tracks (Tracks~0--3) execute side-by-side on the \textbf{exact same NVIDIA A100-SXM4-80GB} ($85.1$~GB VRAM, PyTorch~$2.14.1{+}\mathrm{cu130}$, Triton~$3.8.0$, \texttt{bitsandbytes}~$0.51.0$, \texttt{bf16}). All multi-seed standard deviations report unbiased sample SD ($\mathrm{ddof}=1$). Raw verified logs reside in \texttt{results/bench\_v5\_1\_cpu\_results.json} and \texttt{results/exp\_v5\_1\_gpu\_results.json}.
+
+\subsection{Controlled 13-Method 4-Regime (+ \texorpdfstring{$3\times$}{3x}-LR) CPU Ablation}
+\label{sec:exp_cpu}
+
+Table~\ref{tab:v51_cpu} summarizes the 3-seed controlled CPU ablation across \texttt{R1} (outlier spike+bulk), \texttt{R2} (correlated RLVR), \texttt{R2\_3xLR} (extreme $3\times$-LR shock), \texttt{R3} (sparse SFT), and \texttt{R4} (decaying SNR). Ungated \texttt{Muon\_N3} worsens \texttt{R1} ($0.11564$ vs.\ $0.11183$), \texttt{R2} forgetting ($109.3$ vs.\ $76.5$), and \texttt{R2\_3xLR} forgetting ($997.7$ vs.\ $694.8$). Adding WaveMuon's 4-band nested-span gating (\texttt{V51\_full}) drops \texttt{R1} $35\times$ to $0.00328$ (best among v5.x methods), cuts \texttt{R2} forgetting to $39.65$ ($3.51\times$ below \textsc{AdamW}), cuts \texttt{R2\_3xLR} forgetting to $122.58$ ($10.2\times$ below \textsc{AdamW}, $8.1\times$ below \texttt{Muon\_N3}), cuts \texttt{R3} forgetting to $625.38$ ($2.35\times$ below \textsc{AdamW}, lowest SD $\pm 10.88$), and keeps \texttt{R4} minimum gate wide open at $0.963$. Note transparently that \texttt{V51\_full}'s \texttt{p\_cancel\_zero} null rejection is $0.75$ (vs.\ $1.00$ for \texttt{V51\_n3\_nested} and \texttt{V5\_safe3}), reflecting the trade-off of every-step block-folding variance against multi-band sensitivity.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Optimizer (3 seeds, $\mathrm{ddof}=1$)} & \textbf{R1 Outlier $\downarrow$} & \textbf{R2 Task / Forget $\downarrow$} & \textbf{R2 $3\times$-LR Forget $\downarrow$} & \textbf{R3 Task / Forget $\downarrow$} & \textbf{R4 Loss ($\min g$)} & \textbf{Null $P_{\mathrm{c}=0}$} \\
+\midrule
+\textsc{AdamW} & $0.00212\pm.00002$ & $0.0674$ / $139.2$ & $1255.0\pm 37.6$ & $\mathbf{0.00174}$ / $1467.5$ & $\mathbf{0.00387}$ ($1.000$) & --- \\
+\textsc{Muon} (\textsc{NS5}) & $0.11183\pm.00050$ & $0.0643$ / $76.5$ & $694.8\pm 23.1$ & $0.00353$ / $869.1$ & $0.00976$ ($1.000$) & --- \\
+\texttt{Muon\_N3} (ungated) & $0.11564\pm.00087$ & $0.0881$ / $109.3$ & $997.7\pm 34.9$ & $0.00304$ / $1111.5$ & $0.00816$ ($1.000$) & --- \\
+\textsc{NorMuon} & $0.12845\pm.00169$ & $\mathbf{0.0282}$ / $79.4$ & $747.8\pm 14.5$ & $0.32873$ / $997.5$ & $0.05049$ ($1.000$) & --- \\
+\texttt{WaveMuonV4} & $\mathbf{0.00110}\pm.00010$ & $0.0519$ / $43.2$ & $157.5\pm 105.2$ & $0.00306$ / $760.9$ & $0.00880$ ($0.965$) & $1.00$ \\
+\texttt{V5\_safe3} & $0.00481\pm.00243$ & $0.0566$ / $41.2$ & $127.2\pm 71.6$ & $0.00320$ / $669.9$ & $0.00853$ ($\mathbf{0.967}$) & $1.00$ \\
+\texttt{V5\_dyadic4} & $0.00596\pm.00299$ & $0.0540$ / $44.0$ & $135.5\pm 62.2$ & $0.00292$ / $\mathbf{508.2}$ & $0.00785$ ($0.585$) & $1.00$ \\
+\texttt{V51\_n3\_only} & $0.00547\pm.00208$ & $0.0556$ / $40.5$ & $122.0\pm 56.1$ & $0.00306$ / $626.3$ & $0.00851$ ($0.957$) & $1.00$ \\
+\texttt{V51\_n3\_nested} & $0.00701\pm.00540$ & $0.0573$ / $\mathbf{39.5}$ & $\mathbf{121.4}\pm 60.9$ & $0.00306$ / $642.6$ & $0.00850$ ($0.963$) & $1.00$ \\
+\textbf{\texttt{V51\_full} (default)} & $0.00328\pm.00309$ & $0.0574$ / $39.7$ & $122.6\pm 61.2$ & $0.00304$ / $625.4$ & $0.00850$ ($0.963$) & $0.75$ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Selected rows from the 13-method 3-seed CPU ablation (\texttt{bench\_v5\_1\_cpu\_results.json}). \texttt{V51\_full} achieves $3.51\times$ lower \texttt{R2} forgetting and $10.2\times$ lower \texttt{R2\_3xLR} forgetting than \textsc{AdamW} while preserving \texttt{R4} $\min g = 0.963$.}
+\label{tab:v51_cpu}
+\end{table}
+
+\subsection{Track~0: A100-80GB Kernel Speedups, 1.5B / 7B Step Latency, \& State VRAM}
+\label{sec:exp_track0}
+
+Figure~\ref{fig:v51_roofline_pretrain}a--b and Table~\ref{tab:v51_track0} present Track~0 on NVIDIA A100-SXM4-80GB:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Standalone Fused \texttt{N3}-Triton vs.\ \texttt{cuBLAS NS5}:} \texttt{1.5B\_MLP} ($8{\times}1536{\times}8960$): $10.29$ vs.\ $17.85$~ms (\textbf{$1.735\times$}, $\mathrm{rel}=0.0043$, $\sigma_{\max}=1.0040$); \texttt{7B\_MLP} ($4{\times}4096{\times}11008$): $48.25$ vs.\ $82.63$~ms (\textbf{$1.712\times$}, $\sigma_{\max}=1.0044$); \texttt{OLMoE\_Exp} ($16{\times}1024{\times}2048$): $2.99$ vs.\ $4.79$~ms (\textbf{$1.599\times$}, $\sigma_{\max}=1.0037$); \texttt{1.5B\_Attn} ($28{\times}1536{\times}1536$): $10.15$ vs.\ $15.58$~ms (\textbf{$1.535\times$}, $\sigma_{\max}=1.0039$). \emph{Honest small-shape trade-off:} on \texttt{1.5B\_PH} ($64{\times}128{\times}1536$), launch overhead leaves \texttt{N3}-Triton at $1.69$ vs.\ $0.97$~ms (\textbf{$0.575\times$}). GPU \texttt{dual-fp16} adversarial checks all stay finite (\texttt{spike1\_bulk0.005}: $\sigma_{\max}=1.0074$; \texttt{dyn\_1e-13..1e-3}: $\sigma_{\max}=1.0046$; \texttt{powerlaw\_0.015}: $\sigma_{\max}=1.0348$).
+  \item \textbf{Single-Pass Triton Quantization vs.\ PyTorch Eager:} \texttt{OLMoE} ($16{\times}1024{\times}2048$): $0.139$ vs.\ $2.415$~ms (\textbf{$17.39\times$}, $z_{\mathrm{rel}}=0.0$); \texttt{7B\_Attn}: $0.076$ vs.\ $1.263$~ms (\textbf{$16.63\times$}); \texttt{1.5B\_MLP\_contig}: $0.064$ vs.\ $1.049$~ms (\textbf{$16.32\times$}, $\mathrm{rel}=1.29{\times}10^{-4}$); \texttt{1.5B\_MLP\_pre\_tr}: $0.179$ vs.\ $1.211$~ms (\textbf{$6.75\times$}); and \texttt{Embed} ($151936{\times}1536$ Aux-\textsc{AdamW} \texttt{log2-uint8}): $4.44$ vs.\ $51.54$~ms (\textbf{$11.62\times$}, $\mathrm{rel}=1.18{\times}10^{-5}$).
+  \item \textbf{Full 1.5B (28L) \& 7B (4L Slice):} Fused \texttt{int8} makes \textbf{\texttt{v51\_ph\_i8\_fused}} \emph{faster than \texttt{fp32} momentum} on both 1.5B ($299.9$ vs.\ $340.3$~ms, \textbf{$1.45\times$ faster} than v5.0 \texttt{int8}'s $434.6$~ms) and 7B (\textbf{$237.1$~ms}, \textbf{$1.13\times$ faster than vanilla \textsc{NS5} \textsc{Muon}} $268.1$~ms with \textbf{$3.34\times$ smaller state} $850.0$ vs.\ $2{,}835.4$~MB!). On 1.5B, \texttt{v51\_ph\_i8\_fused} state ($2{,}082.6$~MB) is \textbf{$34\%$ smaller than \textsc{bnb} 8-bit \textsc{AdamW}} ($3{,}136.5$~MB). Meanwhile, kernel-matched \texttt{muon\_n3\_ph\_bkt} runs $1.39\times$ faster than \textsc{NS5} on 1.5B ($206.4$~ms) and $1.53\times$ faster on 7B ($174.8$~ms).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Optimizer (A100-SXM4-80GB, \texttt{bf16})} & \textbf{1.5B (28L) ms $\downarrow$} & \textbf{1.5B State VRAM (MB)} & \textbf{7B 4L (est.\ 32L) ms $\downarrow$} & \textbf{7B 4L State (MB)} \\
+\midrule
+\texttt{adamw\_fused} & $\mathbf{13.83}$ & $6{,}174.6$ & $\mathbf{6.37}$ ($51.0$) & $2{,}835.4$ \\
+\texttt{adamw\_8bit} (\textsc{bitsandbytes}) & $78.12$ & $3{,}136.5$ & --- & --- \\
+\texttt{muon\_ph\_bkt} (\textsc{NS5}) & $286.28$ & $7{,}108.5$ & $268.12$ ($2{,}145.0$) & $2{,}835.4$ \\
+\textbf{\texttt{muon\_n3\_ph\_bkt} (\texttt{N3})} & $\mathbf{206.38}$ ($1.39\times$) & $7{,}108.5$ & $\mathbf{174.83}$ ($1{,}398.6$, $1.53\times$) & $2{,}835.4$ \\
+\texttt{v5\_safe3\_ph\_cu} (v5.0 \texttt{fp32}) & $324.18$ & $7{,}339.8$ & $285.58$ ($2{,}284.7$) & $2{,}942.3$ \\
+\texttt{v5\_safe3\_ph\_i8} (v5.0 eager \texttt{i8}) & $434.63$ & $\mathbf{2{,}071.8}$ & --- & --- \\
+\texttt{v51\_ph\_triton} (v5.1 \texttt{fp32}) & $340.34$ & $7{,}371.0$ & $250.70$ ($2{,}005.6$, $1.07\times$) & $2{,}965.4$ \\
+\texttt{v51\_ph\_cublas} (v5.1 \texttt{cuBLAS}) & $354.55$ & $7{,}371.0$ & --- & --- \\
+\textbf{\texttt{v51\_ph\_i8\_fused} (v5.1 \texttt{i8})} & $\mathbf{299.94}$ ($1.45\times$ vs.\ v5 \texttt{i8}) & $\mathbf{2{,}082.6}$ ($-34\%$ vs.\ 8b-AW) & $\mathbf{237.05}$ ($1{,}896.4$, $\mathbf{1.13\times}$ vs.\ \textsc{NS5}) & $\mathbf{850.0}$ ($\mathbf{3.34\times\downarrow}$) \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Track~0: Same-hardware A100-SXM4-80GB optimizer step latency and state VRAM on full 28-layer \textsc{Qwen2.5-1.5B} and 7B 4-layer slice (decimal MB; $1\,\mathrm{GiB}=1024\,\mathrm{MiB}$). \texttt{v51\_ph\_i8\_fused} beats vanilla \textsc{NS5} \textsc{Muon} on 7B while using $3.34\times$ less state.}
+\label{tab:v51_track0}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig17_v5_1_roofline_and_pretrain.pdf}
+  \caption{\textbf{Same-Hardware A100-80GB Tracks~0 \& 1.} (a)~Standalone Triton speedups: \texttt{N3}-Triton hits $1.53\text{--}1.74\times$ over \texttt{cuBLAS NS5} on large shapes (honest $0.575\times$ at $m=128$); fused \texttt{int8}/\texttt{log2-uint8} hits $6.75\text{--}17.39\times$ over PyTorch eager. (b)~Full 1.5B \& 7B latency and state GiB: \texttt{v51\_ph\_i8\_fused} beats \textsc{NS5} \textsc{Muon} on 7B ($237$ vs.\ $268$~ms) at $3.34\times$ smaller state. (c)~3-seed $\Delta$ val loss vs.\ \textsc{Muon} \textsc{NS5}: \texttt{v51\_ph} wins \texttt{A1\_clean} ($-0.067$ vs.\ \textsc{NS5}, $-0.126$ vs.\ \texttt{muon\_n3\_ph}) and \texttt{v51\_as} wins 16-expert MoE.}
+  \label{fig:v51_roofline_pretrain}
+\end{figure}
+
+\subsection{Track~1A \& 1B: 3-Seed 30M GPT Pretraining \& 16-Expert Sparse MoE}
+\label{sec:exp_track1}
+
+Table~\ref{tab:v51_track1} and Figure~\ref{fig:v51_roofline_pretrain}c report same-hardware A100 3-seed ($\{42,43,44\}$, $\mathrm{ddof}=1$) results:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{\texttt{A1\_clean}:} \textbf{\texttt{v51\_ph}} ranks \textbf{\#1 overall} ($6.28575 \pm 0.00160$, PPL $536.87$), followed by \texttt{v5\_dyadic4\_ph} ($6.28614$) and \textbf{\texttt{v51\_ph\_i8}} ($6.28844 \pm 0.00463$, PPL $538.31$). Crucially, ungated \texttt{muon\_n3\_ph} trails \texttt{muon\_ph} ($6.41219$ vs.\ $6.35257$), isolating a \textbf{$-0.12644$ val-loss gain} from WaveMuon's 4-band gating on the \emph{exact same} \texttt{N3} kernel.
+  \item \textbf{\texttt{A2\_noisy} (25\% label corruption):} \texttt{v5\_safe3\_ph} edges \textbf{\#1} ($7.13446 \pm 0.02034$), with \textbf{\texttt{v51\_ph}} right behind ($7.13651 \pm 0.02161$, PPL $1257.04$) and \textbf{\texttt{v51\_ph\_i8}} ($7.14257$)---all beating \textsc{NorMuon} ($7.14674$), \textsc{Muon+PH} ($7.18121$), \texttt{muon\_n3\_ph} ($7.18916$), and \textsc{AdamW} ($7.27847$).
+  \item \textbf{16-Expert Sparse MoE:} \textbf{\texttt{v51\_as}} ranks \textbf{\#1 overall} ($7.39978 \pm 0.02029$), ahead of \texttt{muon\_bkt} ($7.40519$), \texttt{v5\_safe3\_as} ($7.40836$), \texttt{muon\_n3\_bkt} ($7.41525$), and \textsc{AdamW} ($7.75071$). On these tiny MoE blocks, \texttt{v51\_as\_i8} exhibits higher seed variance ($7.42169 \pm 0.05821$).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Optimizer (A100, 3 seeds, $\mathrm{ddof}=1$)} & \textbf{A1 Clean Loss (PPL)} & \textbf{A2 Noisy Loss (PPL)} & \textbf{16-Exp MoE Loss} & \textbf{A1 Opt ms} \\
+\midrule
+\textsc{AdamW} (best LR: $10^{-3}$ / $3{\times}10^{-4}$ / $10^{-3}$) & $6.56740 \pm 0.00512$ ($711.52$) & $7.27847 \pm 0.02029$ ($1448.76$) & $7.75071 \pm 0.07473$ & $\mathbf{1.0}$ \\
+\texttt{adamw\_8bit} ($3{\times}10^{-3}$ / $10^{-3}$) & $6.77633 \pm 0.06212$ ($876.85$) & $7.46341 \pm 0.07578$ ($1743.09$) & --- & $5.3$ \\
+\textsc{NorMuon} & $6.37147 \pm 0.00942$ ($584.92$) & $7.14674 \pm 0.02425$ ($1269.96$) & --- & $28.2$ \\
+\texttt{muon\_ph} / \texttt{muon\_bkt} (\textsc{NS5}) & $6.35257 \pm 0.01475$ ($573.97$) & $7.18121 \pm 0.02247$ ($1314.50$) & $7.40519 \pm 0.00956$ & $7.2$ \\
+\texttt{muon\_n3\_ph} / \texttt{bkt} (\texttt{N3}) & $6.41219 \pm 0.01624$ ($609.23$) & $7.18916 \pm 0.02126$ ($1324.99$) & $7.41525 \pm 0.03270$ & $10.8$ \\
+\texttt{v5\_safe3\_ph} / \texttt{as} & $6.29007 \pm 0.00078$ ($539.19$) & $\mathbf{7.13446 \pm 0.02034}$ ($1254.46$) & $7.40836 \pm 0.04059$ & $28.1$ \\
+\texttt{v5\_dyadic4\_ph} & $6.28614 \pm 0.00218$ ($537.08$) & $7.13740 \pm 0.01880$ ($1258.16$) & --- & $29.5$ \\
+\texttt{v51\_dense} & $6.31234 \pm 0.00328$ ($551.33$) & $7.14304 \pm 0.02370$ ($1265.26$) & --- & $37.0$ \\
+\textbf{\texttt{v51\_ph} / \texttt{v51\_as} (default)} & $\mathbf{6.28575 \pm 0.00160}$ ($\mathbf{536.87}$) & $7.13651 \pm 0.02161$ ($1257.04$) & $\mathbf{7.39978 \pm 0.02029}$ & $36.3$ \\
+\textbf{\texttt{v51\_ph\_i8} / \texttt{v51\_as\_i8}} & $6.28844 \pm 0.00463$ ($538.31$) & $7.14257 \pm 0.01973$ ($1264.67$) & $7.42169 \pm 0.05821$ & $36.8$ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Track~1: Same-hardware A100 3-seed 30M GPT pretraining and 16-expert 2D Sparse MoE. \texttt{v51\_ph} wins \texttt{A1\_clean} ($-0.12644$ vs.\ ungated \texttt{muon\_n3\_ph}), \texttt{v51\_as} wins 16-expert MoE; on tiny 30M matrices ($m=128$), dispatch overhead dominates \texttt{A1 Opt ms}.}
+\label{tab:v51_track1}
+\end{table}
+
+\subsection{Track~2: Same-Hardware A100 \textsc{Qwen2.5-1.5B-Instruct} GRPO, \texorpdfstring{$3\times$}{3x}-LR Shock, \& CoT SFT}
+\label{sec:exp_track2}
+
+Table~\ref{tab:v51_track2} and Figure~\ref{fig:v51_rlvr_olmoe}a--b report all 13 GRPO and 4 CoT SFT runs on \textsc{Qwen2.5-1.5B-Instruct} (base Pass@1 $=62.50\%$, WikiText-2 NLL $=2.4727$) on the exact same A100-80GB:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{60-Step GRPO ($\mathrm{lr}=5{\times}10^{-5}$, $s=42$):} \textbf{\texttt{v51\_ph\_i8}} matches \texttt{v51\_ph} (\texttt{fp32}) at \textbf{$78.91\%$ Peak / $78.91\%$ Final Pass@1} ($+16.41$~pp over base) with zero forgetting ($\Delta\text{NLL}=-0.0005$), $\mathrm{KL}_{15}=0.0540$, steady $295.6$~ms/step, and \textbf{$10{,}978$~MB} live train VRAM (\textbf{$1.00$~GB less VRAM and $+6.25$~pp higher} than \textsc{bnb} \texttt{adamw\_8bit}'s $72.66\%$, $11{,}982$~MB). It beats \texttt{adamw\_fused} ($71.09\%$) by $+7.82$~pp (at $3{\times}10^{-5}$, \textsc{AdamW} collapses to $7.81\%$), \textsc{NorMuon} ($69.53\%$, $386.9$~ms) by $+9.38$~pp while running faster, \texttt{v5\_safe3\_ph} ($75.00\%$) by $+3.91$~pp, \texttt{muon\_ph} ($45.31\%$) by $+33.60$~pp, and ungated \texttt{muon\_n3\_ph} ($38.28\%$) by \textbf{$+40.63$~pp on the identical \texttt{N3} kernel}. On $s=43$, \texttt{v51\_ph} hits $75.00\%$ / $75.00\%$ (2-seed final mean \textbf{$76.95\%$}, zero late-step collapse).
+  \item \textbf{$3\times$-LR Shock ($1.5{\times}10^{-4}$, $T=30$, $s=42$):} \textbf{\texttt{v51\_ph}} holds \textbf{$55.47\%$} ($\mathrm{KL}_{15}=0.1848$, $\Delta\text{NLL}=+0.0050$)---\textbf{$+18.75$~pp higher} and \textbf{$\sim 2\times$ lower KL} than \texttt{v5\_safe3\_ph} ($36.72\%$, $\mathrm{KL}_{15}=0.3597$), while ungated \texttt{muon\_n3\_ph} collapses to \textbf{$1.56\%$} ($\mathrm{KL}_{15}=0.6259$, $\Delta\text{NLL}=+0.1085$).
+  \item \textbf{CoT SFT ($T=60$, $s=42$):} Under CoT format shift, all optimizers drop on formatted Pass@1; \texttt{v51\_ph} retains the highest Pass@1 (\textbf{$18.75\%$} vs.\ $17.19\%$ \texttt{v5\_safe3\_ph}/\texttt{muon\_n3\_ph}, $14.06\%$ \texttt{adamw\_fused}), while wider SFT gates ($[0.77\text{--}0.88]$) produce higher WikiText-2 shift ($\Delta\text{NLL}=+0.0420$ vs.\ $+0.0303$ v5.0, $+0.0054$ \textsc{AdamW}).
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Run (A100-80GB, Base $62.50\%$)} & \textbf{LR} & \textbf{T / Seed} & \textbf{Peak} & \textbf{Final} & \textbf{KL$_3$} & \textbf{KL$_{15}$} & \textbf{$\Delta$NLL} & \textbf{Opt ms} & \textbf{Train / State MB} \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Track 2A: \textsc{Qwen2.5-1.5B-Instruct} 60-Step GRPO (*includes step-1 Triton JIT; steady $\approx 330$~ms)}} \\
+\textbf{\texttt{v51\_ph\_i8}} & $5{\times}10^{-5}$ & 60 / 42 & $\mathbf{78.91\%}$ & $\mathbf{78.91\%}$ & $0.0080$ & $0.0540$ & $\mathbf{-0.0005}$ & $295.6$ & $\mathbf{10{,}978}$ / $\mathbf{2{,}083}$ \\
+\textbf{\texttt{v51\_ph}} & $5{\times}10^{-5}$ & 60 / 42 & $\mathbf{78.91\%}$ & $\mathbf{78.91\%}$ & $0.0087$ & $0.0891$ & $+0.0032$ & $400.9^*$ & $16{,}021$ / $7{,}371$ \\
+\texttt{v51\_ph} & $5{\times}10^{-5}$ & 60 / 43 & $75.00\%$ & $75.00\%$ & $\mathbf{0.0042}$ & $0.1077$ & $+0.0200$ & $329.6$ & $16{,}021$ / $7{,}371$ \\
+\texttt{v5\_safe3\_ph} & $5{\times}10^{-5}$ & 60 / 42 & $78.12\%$ & $75.00\%$ & $0.0060$ & $0.1249$ & $+0.0086$ & $326.2$ & $15{,}991$ / $7{,}340$ \\
+\texttt{adamw\_8bit} (\textsc{bnb}) & $1{\times}10^{-5}$ & 60 / 42 & $72.66\%$ & $72.66\%$ & $0.0233$ & $\mathbf{0.0495}$ & $-0.0015$ & $85.0$ & $11{,}982$ / $3{,}137$ \\
+\texttt{adamw\_fused} & $1{\times}10^{-5}$ & 60 / 42 & $71.09\%$ & $71.09\%$ & $0.0232$ & $0.0774$ & $-0.0020$ & $\mathbf{16.3}$ & $14{,}880$ / $6{,}175$ \\
+\texttt{adamw\_fused} & $3{\times}10^{-5}$ & 60 / 42 & $62.50\%$ & $7.81\%$ & $0.3296$ & $0.3897$ & $+0.0005$ & $\mathbf{16.3}$ & $14{,}880$ / $6{,}175$ \\
+\texttt{normuon} & $5{\times}10^{-5}$ & 60 / 42 & $69.53\%$ & $69.53\%$ & $0.0080$ & $0.1332$ & $+0.0050$ & $386.9$ & $15{,}773$ / $7{,}112$ \\
+\texttt{muon\_ph} (\textsc{NS5}) & $5{\times}10^{-5}$ & 60 / 42 & $67.19\%$ & $45.31\%$ & $0.0170$ & $0.2212$ & $+0.0036$ & $281.0$ & $15{,}770$ / $7{,}109$ \\
+\texttt{muon\_n3\_ph} (\texttt{N3}) & $5{\times}10^{-5}$ & 60 / 42 & $62.50\%$ & $38.28\%$ & $0.0159$ & $0.1290$ & $-0.0046$ & $200.0$ & $15{,}770$ / $7{,}109$ \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Track 2A: Extreme $3\times$-LR Shock Test ($\mathrm{lr}=1.5{\times}10^{-4}$, 30 steps, $s=42$)}} \\
+\textbf{\texttt{v51\_ph}} & $1.5{\times}10^{-4}$ & 30 / 42 & $62.50\%$ & $\mathbf{55.47\%}$ & $0.0261$ & $\mathbf{0.1848}$ & $+0.0050$ & $330.9$ & $16{,}021$ / $7{,}371$ \\
+\texttt{v5\_safe3\_ph} & $1.5{\times}10^{-4}$ & 30 / 42 & $62.50\%$ & $36.72\%$ & $\mathbf{0.0257}$ & $0.3597$ & $\mathbf{-0.0108}$ & $326.7$ & $15{,}991$ / $7{,}340$ \\
+\texttt{muon\_n3\_ph} (\texttt{N3}) & $1.5{\times}10^{-4}$ & 30 / 42 & $62.50\%$ & $1.56\%$ & $0.1736$ & $0.6259$ & $+0.1085$ & $199.5$ & $15{,}770$ / $7{,}109$ \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Track 2B: \textsc{Qwen2.5-1.5B-Instruct} 60-Step CoT SFT ($s=42$, format-shift regime)}} \\
+\texttt{adamw\_fused} & $2{\times}10^{-5}$ & 60 / 42 & $62.50\%$ & $14.06\%$ & --- & --- & $\mathbf{+0.0054}$ & $16.2$ & --- \\
+\texttt{muon\_n3\_ph} & $5{\times}10^{-5}$ & 60 / 42 & $62.50\%$ & $17.19\%$ & --- & --- & $+0.0235$ & $199.3$ & --- \\
+\texttt{v5\_safe3\_ph} & $5{\times}10^{-5}$ & 60 / 42 & $62.50\%$ & $17.19\%$ & --- & --- & $+0.0303$ & $326.6$ & --- \\
+\textbf{\texttt{v51\_ph}} & $5{\times}10^{-5}$ & 60 / 42 & $62.50\%$ & $\mathbf{18.75\%}$ & --- & --- & $+0.0420$ & $329.8$ & --- \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Track~2: Complete same-hardware A100-SXM4-80GB \textsc{Qwen2.5-1.5B-Instruct} GRPO (13 runs) and CoT SFT (4 runs). \texttt{v51\_ph\_i8} achieves $78.91\%$ Pass@1 with zero forgetting and $1.00$~GB less VRAM than \textsc{bnb} 8-bit \textsc{AdamW}.}
+\label{tab:v51_track2}
+\end{table}
+
+\subsection{Track~3: 6.9B 64-Expert \textsc{OLMoE-1B-7B} Native GPU \texorpdfstring{$<40$}{<40}~GiB \texttt{int8} GRPO}
+\label{sec:exp_track3}
+
+Table~\ref{tab:v51_olmoe} and Figure~\ref{fig:v51_rlvr_olmoe}c present our unconfounded same-hardware A100 comparison on \texttt{allenai/\allowbreak OLMoE-1B-7B-0125-Instruct}~\cite{muennighoff2024olmoe} (6.9B, $3{,}072$ expert matrices, base Pass@1 $=4.69\%$, NLL $=2.4657$, $0$~MB CPU momentum offload, ref-model swapped identically during backward/opt):
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \textbf{\texttt{v51\_as\_i8}} rises $4.16\times$ above base to \textbf{$19.53\%$ Peak / $19.53\%$ Final Pass@1} (beating \texttt{v5\_as\_i8}'s final $15.62\%$ by \textbf{$+3.91$~pp}), achieves negative forgetting ($\Delta\text{NLL}=-0.0170$), cuts $\mathrm{KL}_{15}$ by \textbf{$-24\%$} vs.\ \texttt{v5\_as\_i8} ($0.2596$ vs.\ $0.3430$) and \textbf{$2.73\times$} vs.\ \textsc{8-bit AdamW} ($0.7077$, peak KL $1.0100$), and skips $31.5\%$ of expert updates ($4.4\%$ Auto-Sleep).
+  \item \textbf{Memory Footprint:} \texttt{v51\_as\_i8} uses only \textbf{$8{,}121$~MB} total optimizer state ($6{,}816$~MB mom, $856$~MB sk, $450$~MB aux)---\textbf{$42\%$ smaller than \textsc{bnb} \texttt{adamw\_8bit}} ($14{,}056$~MB)---delivering \textbf{$5.53$~GiB lower live train VRAM} ($33.45$ vs.\ $38.98$~GiB) and $38.01$~GiB peak strictly below the 40~GiB wall.
+  \item \textbf{Honest Speed Parity Note:} \texttt{v51\_as\_i8}'s steady step time ($1{,}757$~ms; $2{,}049$~ms avg incl.\ step-1 Triton JIT) beats \texttt{v5\_as\_i8} ($2{,}055$~ms steady), whereas \texttt{adamw\_8bit} matches $19.53\%$ Pass@1 at faster step time ($274$~ms) at the cost of $2.73\times$ higher KL and $5.53$~GiB higher VRAM.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{\textsc{OLMoE-1B-7B} ($T{=}20, s{=}42$)} & \textbf{LR} & \textbf{Peak} & \textbf{Final} & \textbf{KL$_3$ / KL$_{15}$} & \textbf{$\Delta$NLL} & \textbf{Steady (Avg) ms} & \textbf{Train / Peak GiB} & \textbf{State MB (M/S/A)} & \textbf{Skip (Slp)} \\
+\midrule
+\textbf{\texttt{v51\_as\_i8}} & $5{\times}10^{-5}$ & $\mathbf{19.53\%}$ & $\mathbf{19.53\%}$ & $0.0881$ / $\mathbf{0.2596}$ & $-0.0170$ & $1{,}757$ ($2{,}049$) & $\mathbf{33.45}$ / $\mathbf{38.01}$ & $\mathbf{8{,}121}$ ($6816/856/450$) & $\mathbf{31.5\%}$ ($4.4\%$) \\
+\texttt{v5\_as\_i8} & $5{\times}10^{-5}$ & $\mathbf{19.53\%}$ & $15.62\%$ & $\mathbf{0.0809}$ / $0.3430$ & $\mathbf{-0.0178}$ & $2{,}055$ ($2{,}046$) & $33.92$ / $38.15$ & $8{,}629$ ($6921/1258/450$) & $30.0\%$ ($2.4\%$) \\
+\texttt{adamw\_8bit} (\textsc{bnb}) & $1{\times}10^{-5}$ & $\mathbf{19.53\%}$ & $\mathbf{19.53\%}$ & $0.4830$ / $0.7077$ & $-0.0061$ & $\mathbf{270}$ ($\mathbf{274}$) & $38.98$ / $39.56$ & $14{,}056$ ($0/0/14056$) & --- \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Track~3: Same-hardware A100-SXM4-80GB 6.9B 64-expert \textsc{OLMoE-1B-7B} native GPU $<40$~GiB \texttt{int8} GRPO (base $4.69\%$, $0$~MB CPU offload). \texttt{v51\_as\_i8} reduces live train VRAM by $5.53$~GiB, state VRAM by $42\%$, and $\mathrm{KL}_{15}$ by $2.73\times$ vs.\ \textsc{bnb} 8-bit \textsc{AdamW}.}
+\label{tab:v51_olmoe}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig18_v5_1_rlvr_and_olmoe.pdf}
+  \caption{\textbf{Same-Hardware A100-80GB Tracks~2 \& 3.} (a)~60-step \textsc{Qwen2.5-1.5B} GRPO ($s=42$): \texttt{v51\_ph\_i8} achieves $78.91\%$ Pass@1 ($\Delta\text{NLL}=-0.0005$) at $10.72$~GiB ($10.98$~GB) live VRAM---$1.00$~GB smaller and $+6.25$~pp higher than \textsc{bnb} 8-bit \textsc{AdamW}, and $+40.63$~pp above ungated \texttt{muon\_n3\_ph}. (b)~$3\times$-LR shock: \texttt{v51\_ph} leads by $+18.75$~pp with $\sim 2\times$ lower KL vs.\ v5.0. (c)~6.9B \textsc{OLMoE} native \texttt{int8} GRPO ($0$~MB CPU offload): \texttt{v51\_as\_i8} clears the $40$~GiB wall comfortably ($33.45$/$38.01$~GiB) with $2.73\times$ lower KL than \textsc{8-bit AdamW}.}
+  \label{fig:v51_rlvr_olmoe}
+\end{figure}
+
+% =============================================================================
+\section{Transparent Trade-Offs, Limitations, and Conclusion}
+\label{sec:conclusion}
+
+We explicitly document six concrete trade-offs and limitations observed in our same-hardware A100 evaluation:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \textbf{Small Per-Head Shapes ($m=128$):} Kernel launch overhead leaves \texttt{N3}-Triton slower than \texttt{cuBLAS NS5} on \texttt{1.5B\_PH} ($64{\times}128{\times}1536$: $0.575\times$) and on tiny 30M GPT ($36.3$ vs.\ $7.2$~ms). \texttt{N3}'s speed advantage emerges cleanly at $m \ge 1024$ (1.5B MLP/Attn, 7B, \textsc{OLMoE}).
+  \item \textbf{Raw Optimizer Latency vs.\ \textsc{AdamW}:} On 1.5B, \texttt{adamw\_fused} ($13.8$~ms) and \texttt{adamw\_8bit} ($78.1$~ms) remain faster per optimizer step than spectral optimizers (\texttt{muon\_n3\_ph\_bkt} $206.4$~ms, \texttt{v51\_ph\_i8\_fused} $299.9$~ms); however, on-policy rollout generation dominates RLVR wall-clock time, and on 7B shapes \texttt{v51\_ph\_i8\_fused} beats vanilla \textsc{NS5} \textsc{Muon} ($237.1$ vs.\ $268.1$~ms).
+  \item \textbf{\texttt{fp32} 4th-Band Overhead:} On 1.5B \texttt{fp32} momentum, \texttt{v51\_ph\_triton} ($340.3$~ms) is $16.2$~ms slower than \texttt{v5\_safe3\_ph\_cu} ($324.2$~ms) due to the 4th-band sketch and accumulation. Enabling single-pass fused \texttt{int8} (\texttt{v51\_ph\_i8\_fused}, $299.9$~ms) completely eliminates this overhead while cutting state VRAM by $3.54\times$.
+  \item \textbf{\textsc{OLMoE} 20-Step \textsc{8-bit AdamW} Parity:} At $T=20$, \texttt{adamw\_8bit} matches \texttt{v51\_as\_i8}'s $19.53\%$ Pass@1 at faster step time ($274$ vs.\ $1{,}757$~ms steady), but suffers $2.73\times$ higher $\mathrm{KL}_{15}$ ($0.7077$ vs.\ $0.2596$, peaking at $1.0100$) and presses against the 40~GiB ceiling ($38.98$~GiB live train VRAM vs.\ $33.45$~GiB).
+  \item \textbf{CoT SFT Format Shift:} In 60-step CoT SFT, all tested optimizers lose formatted GSM8K Pass@1; \texttt{v51\_ph} retains the highest Pass@1 ($18.75\%$ vs.\ $14.06\%$ \textsc{AdamW}), yet wider SFT gates ($[0.77\text{--}0.88]$) increase WikiText-2 shift ($\Delta\text{NLL}=+0.0420$ vs.\ $+0.0054$ \textsc{AdamW}).
+  \item \textbf{Distributed Cluster Scale:} Our 1-\texttt{all\_reduce} packed lower-triangle TP/FSDP2 Gram reduction (Family~X) is mathematically proved in Lean~4 and verified numerically to $1.49{\times}10^{-7}$ in a 2-shard parity unit test; multi-node cluster runs at 32B--70B scale remain future work.
+\end{enumerate}
+
+\paragraph{Conclusion.}
+\textsc{WaveMuon~v5.1.0} unites a 3-step cubic-stabilized nonic cascade (\texttt{N3}), automatic fused \texttt{bf16} X-Space vs.\ distributed Gram-Space execution, PSD $4{\times}4$-covariance Ledoit--Wolf nested-span gating, and single-pass 128-block Triton \texttt{int8}/\texttt{log2-uint8} quantization under \textbf{185 standalone Lean~4 theorems} (zero \texttt{sorry}, 60 \texttt{\#print axioms}) and \textbf{79/79 CPU audit checks}. On a single same-hardware A100-SXM4-80GB, \texttt{v51\_ph\_i8\_fused} outperforms vanilla \textsc{NS5} \textsc{Muon} on 7B ($1.13\times$ faster, $3.34\times$ less state), uses $34\%\text{--}42\%$ less state than \textsc{bitsandbytes} 8-bit \textsc{AdamW}, sweeps clean pretraining and 16-expert MoE, delivers $78.91\%$ Pass@1 on 1.5B GRPO ($+6.25$~pp vs.\ \textsc{8-bit AdamW}, $+40.63$~pp vs.\ ungated \texttt{muon\_n3\_ph}), and runs 6.9B \textsc{OLMoE} GRPO natively under $40$~GiB with $2.73\times$ lower KL.
+
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

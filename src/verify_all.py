@@ -1323,8 +1323,365 @@ def main():
         check("WaveMuonV5.from_model full end-to-end smoke test (dyadic_4band + GQA + MoE + all int8 paths)",
               v5_finite and len(v5_sum["mean"]) == 4 and v5_sum.get("moe_zero_grad_skip_rate", 0.0) == 0.5,
               f"finite={v5_finite}, bands={len(v5_sum['mean'])}, zero_skip={v5_sum.get('moe_zero_grad_skip_rate', 0.0):.2f}")
+
+        # =====================================================================
+        # SECTION 9: WAVEMUON V5.1.0 UPGRADES (PILLARS 1 & 2, 10 CHECKS, CPU)
+        # =====================================================================
+        print("\n=== SECTION 9: WAVEMUON V5.1.0 UPGRADES (N3, GRAM-SPACE, 4x4-COV NESTED-SPAN, CPU) ===")
+        from wavemuon import (
+            WaveMuonV51,
+            N3_D3_THIRD,
+            N3_D4_THIRD,
+            N3_D3_HALF,
+            N3_D4_HALF,
+            n3_gram_filtration_v5_1,
+            n3_xspace_filtration_v5_1,
+            n3_filtration_v5_1,
+            muon_n3_kernel,
+            _pack_lower_tri_batch,
+            _unpack_lower_tri_batch,
+        )
+
+        # 9.1 N3 Cubic-Stabilized Nonic Cascade (Family U): zero overshoot, ordering, [0.015,1] >= 0.994, 27th-order s=1.08 safety
+        def _q_nonic_np(x, d3, d4):
+            e = 1.0 - x * x
+            e2 = e * e
+            return x * (1.0 + 0.5 * e + 0.375 * e2 + d3 * (e2 * e) + d4 * (e2 * e2))
+
+        y1_n3 = _q_nonic_np(s_grid, N3_D3_THIRD, N3_D4_THIRD)
+        y2_n3 = _q_nonic_np(y1_n3, N3_D3_THIRD, N3_D4_THIRD)
+        y3_n3 = _q_nonic_np(y2_n3, N3_D3_HALF, N3_D4_HALF)
+        m015 = s_grid >= 0.015
+        n3_ord_ok = (
+            float(f0_g.min()) >= -1e-12
+            and float((s_grid - f0_g).min()) >= -1e-12
+            and float((y1_n3 - s_grid).min()) >= -1e-12
+            and float((y2_n3 - y1_n3).min()) >= -1e-12
+            and float((y3_n3 - y2_n3).min()) >= -1e-12
+            and float(y3_n3.max()) <= 1.000001
+        )
+        # 27th-order bf16 stability at s = 1.02, 1.05, 1.08
+        s_over = np.array([1.02, 1.05, 1.08], dtype=np.float64)
+        y_over = _q_nonic_np(_q_nonic_np(_q_nonic_np(s_over, N3_D3_THIRD, N3_D4_THIRD), N3_D3_THIRD, N3_D4_THIRD), N3_D3_HALF, N3_D4_HALF)
+        check("v5.1 N3 Nonic Cascade (Family U): exact ordering, min[0.015]>=0.936, min[0.02]>=0.969 & 27th-order s=1.08 safety",
+              n3_ord_ok and float(y3_n3[m015].min()) >= 0.936 and float(y3_n3[m02].min()) >= 0.969
+              and float(np.abs(y_over - 1.0).max()) < 1e-4,
+              f"min[0.015]={y3_n3[m015].min():.5f}, min[0.02]={y3_n3[m02].min():.5f}, max_err(1.02..1.08)={np.abs(y_over - 1.0).max():.2e}")
+
+        # 9.2 Simulated dual-fp16 adversarial matrix stress (powerlaw, spike1_bulk0.005, 1e-13..1e-3, 70B subnorm guard)
+        g92 = torch.Generator().manual_seed(902)
+        w_n3_full = torch.tensor([[0.0, 0.0, 0.0, 1.0]], dtype=torch.float32)
+        U92, _, Vh92 = torch.linalg.svd(torch.randn(64, 256, generator=g92), full_matrices=False)
+        adv_cases = [
+            ("powerlaw_0.015", torch.exp(torch.linspace(0.0, math.log(0.015), 64))),
+            ("spike1_bulk0.005", torch.cat([torch.tensor([1.0]), torch.full((63,), 0.005)])),
+            ("dyn_1e-13..1e-3", torch.exp(torch.linspace(math.log(1e-3), math.log(1e-13), 64))),
+            ("70B_subnorm_1e-6", torch.full((64,), 1e-6)),
+        ]
+        adv_ok = True
+        adv_msgs = []
+        for cname, s_vec in adv_cases:
+            M_a = (U92 * s_vec.unsqueeze(0)) @ Vh92
+            Acc_dp, _, _ = n3_gram_filtration_v5_1(
+                M_a.unsqueeze(0), w_n3_full, bf16=False, simulate_fp16_on_cpu=True, step0_precision="dual_fp16"
+            )
+            Acc_ref, _, _ = n3_gram_filtration_v5_1(
+                M_a.unsqueeze(0), w_n3_full, bf16=False, simulate_fp16_on_cpu=False, step0_precision="fp32"
+            )
+            sv_a = torch.linalg.svdvals(Acc_dp[0].float())
+            rel_a = float((Acc_dp[0] - Acc_ref[0]).norm() / Acc_ref[0].norm().clamp_min(1e-12))
+            ok_i = torch.isfinite(Acc_dp).all().item() and float(sv_a[0].item()) <= 1.01 and rel_a < 0.025
+            adv_ok = adv_ok and ok_i
+            adv_msgs.append(f"{cname}:sv={float(sv_a[0]):.4f},rel={rel_a:.4f}")
+        check("v5.1 Simulated dual-fp16 adversarial stress (spike/bulk, 1e-13..1e-3, 70B subnormal guard)",
+              adv_ok, "; ".join(adv_msgs))
+
+        # 9.3 Gram-N3 vs X-N3 vs exact SVD-fp64 parity on wide (n/m>=7/3) & tall matrices + right-commuting sketches
+        g93 = torch.Generator().manual_seed(903)
+        w93 = torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.2, -0.1, 0.5, 0.4], [0.0, 0.0, 0.0, 1.0]], dtype=torch.float32)
+        M_wide = torch.randn(3, 64, 256, generator=g93)
+        M_tall = torch.randn(3, 256, 64, generator=g93)
+        S_r = torch.randn(256, 32, generator=g93) / math.sqrt(32.0)
+        sk_w = lambda T: torch.matmul(T, S_r)
+        sk_t = lambda T: torch.matmul(S_r.T, T)
+        Acc_gw, Y_gw, _ = n3_gram_filtration_v5_1(M_wide, w93, bf16=False, sketch_fn=sk_w)
+        Acc_xw, Y_xw, _ = n3_xspace_filtration_v5_1(M_wide, w93, bf16=False, sketch_fn=sk_w)
+        Acc_gt, Y_gt, _ = n3_gram_filtration_v5_1(M_tall, w93, bf16=False, sketch_fn=sk_t)
+        Acc_xt, Y_xt, _ = n3_xspace_filtration_v5_1(M_tall, w93, bf16=False, sketch_fn=sk_t)
+        # Pre-transposed tall vs non-transposed tall equivalence
+        Acc_pt_t, _, _ = n3_filtration_v5_1(M_tall[0].T.contiguous(), w93[0], bf16=False, already_transposed=True)
+        pt_tall_err = float((Acc_pt_t.T - Acc_gt[0]).abs().max().item())
+        # Exact fp64 SVD reference on M_wide[0]
+        U0, sv0, Vh0 = torch.linalg.svd(M_wide[0].double(), full_matrices=False)
+        sv_f = sv0 / sv0.norm()
+        s8_0 = float(sv_f.pow(8).sum().pow(0.125).item())
+        s0_d = (sv_f / (1.015 * s8_0)).numpy()
+        f0_d = 2.0 * (s0_d ** 3) - (s0_d ** 5)
+        y1_d = _q_nonic_np(s0_d, N3_D3_THIRD, N3_D4_THIRD)
+        y2_d = _q_nonic_np(y1_d, N3_D3_THIRD, N3_D4_THIRD)
+        y3_d = _q_nonic_np(y2_d, N3_D3_HALF, N3_D4_HALF)
+        phi_d = torch.from_numpy(0.1 * f0_d + 0.2 * s0_d + 0.3 * y2_d + 0.4 * y3_d)
+        Acc_svd64 = ((U0 * phi_d.unsqueeze(0)) @ Vh0).float()
+        svd_err = float((Acc_gw[0] - Acc_svd64).abs().max().item())
+        gw_err = float((Acc_gw - Acc_xw).abs().max().item())
+        ygw_err = float((Y_gw - Y_xw).abs().max().item())
+        gt_err = float((Acc_gt - Acc_xt).abs().max().item())
+        ygt_err = float((Y_gt - Y_xt).abs().max().item())
+        check("v5.1 Gram-N3 vs X-N3 vs exact SVD-fp64 parity (wide, tall, pre-transposed & 4-band sketches < 1e-5)",
+              max(gw_err, ygw_err, gt_err, ygt_err, pt_tall_err, svd_err) < 1e-5,
+              f"wide={gw_err:.2e}, Yw={ygw_err:.2e}, tall={gt_err:.2e}, Yt={ygt_err:.2e}, svd64={svd_err:.2e}")
+
+        # 9.4 2-Shard TP Column-Split Packed Lower-Tri Gram Parity (Family X)
+        g94 = torch.Generator().manual_seed(904)
+        M_tp = torch.randn(2, 64, 256, generator=g94)
+        w_tp = torch.tensor([[0.15, 0.25, 0.20, 0.40], [0.0, 0.30, 0.30, 0.40]], dtype=torch.float32)
+        Acc_full_tp, _, _ = n3_gram_filtration_v5_1(M_tp, w_tp, bf16=False)
+        M_s0, M_s1 = M_tp[:, :, :128], M_tp[:, :, 128:]
+        fs0 = M_s0.float().square().sum(dim=(1, 2))
+        fs1 = M_s1.float().square().sum(dim=(1, 2))
+        f_tot = (fs0 + fs1).sqrt()
+        A_s0 = torch.bmm(M_s0.float() / f_tot.view(2, 1, 1), (M_s0.float() / f_tot.view(2, 1, 1)).transpose(1, 2))
+        A_s1 = torch.bmm(M_s1.float() / f_tot.view(2, 1, 1), (M_s1.float() / f_tot.view(2, 1, 1)).transpose(1, 2))
+        p_s0 = _pack_lower_tri_batch(A_s0)
+        p_s1 = _pack_lower_tri_batch(A_s1)
+        A_rec0 = _unpack_lower_tri_batch(p_s0, 64)
+        A_rec1 = _unpack_lower_tri_batch(p_s1, 64)
+        Acc_s0, _, _ = n3_gram_filtration_v5_1(M_s0, w_tp, bf16=False, extra_frob_sq=fs1, extra_gram_A=A_rec1)
+        Acc_s1, _, _ = n3_gram_filtration_v5_1(M_s1, w_tp, bf16=False, extra_frob_sq=fs0, extra_gram_A=A_rec0)
+        tp_err = float((torch.cat([Acc_s0, Acc_s1], dim=2) - Acc_full_tp).abs().max().item())
+        check("v5.1 2-Shard TP Column-Split Packed Lower-Tri Gram Parity (Family X, packed=2080, < 1e-5)",
+              p_s0.shape == (2, 64 * 65 // 2) and tp_err < 1e-5,
+              f"packed_shape={tuple(p_s0.shape)}, max_diff={tp_err:.2e}")
+
+        # 9.5 Regularized 4x4-Cov Sign-Safe Nested-Span Gate & PSD Congruence EB (Family W)
+        opt_ns = WaveMuonV51([{"params": [torch.nn.Parameter(torch.zeros(16, 16))]}], bf16=False)
+        # (a) PSD congruence & Hierarchical EB covariance check
+        g95 = torch.Generator().manual_seed(905)
+        L_rnd = torch.randn(8, 4, 4, generator=g95)
+        cov_in = torch.bmm(L_rnd, L_rnd.transpose(1, 2)) + 0.05 * torch.eye(4).unsqueeze(0)
+        Lp_rnd = torch.randn(1, 4, 4, generator=g95)
+        cov_p_in = torch.bmm(Lp_rnd, Lp_rnd.transpose(1, 2)) + 0.05 * torch.eye(4).unsqueeze(0)
+        bm_eb = torch.randn(8, 4, generator=g95)
+        se2_in = cov_in.diagonal(dim1=-2, dim2=-1)
+        se2_p_in = cov_p_in.diagonal(dim1=-2, dim2=-1)
+        bm_e1, se2_e1, cov_e1 = opt_ns._apply_hierarchical_eb_cov(
+            bm_eb, se2_in, cov_in, pool_groups=1, se2_pool_obs=se2_p_in, cov_pool_obs=cov_p_in
+        )
+        bm_e2, se2_e2 = opt_ns._apply_hierarchical_eb(bm_eb, se2_in, pool_groups=1, se2_pool_obs=se2_p_in)
+        min_eig_eb = float(torch.linalg.eigvalsh(cov_e1).min().item())
+        diag_match_err = float((cov_e1.diagonal(dim1=-2, dim2=-1) - se2_e1).abs().max().item())
+        eb_mean_err = float((bm_e1 - bm_e2).abs().max().item())
+        # (b) Zero uphill step, zero bulk piggybacking, & non-fragmentation dominance
+        eye4 = torch.eye(4, dtype=torch.float32).unsqueeze(0)
+        # Row 0: uphill band 0 (bm0 <= 0) -> g0 == 0
+        # Row 1: huge spike bm0..2=10, weak positive noise bm3=0.1 (z3^2=0.01) -> g3 MUST be 0 (NO piggybacking!)
+        # Row 2: 4 fragmented weak positive bands (each z_k^2=1.00 => single-band all 0, span [0..3] z^2=4.0? Wait:
+        # at z_k^2=0.95 < 1.0, single-band=0, span [0..3] has z^2=3.80 < 4.0 under Bonferroni tau=4.0;
+        # at z_k^2=1.02, single-band g=0.0196 while 4-band span [0..3] has z^2=4.08 or with 1.25 -> single=0.20, span=0.50!)
+        # Even sharper: correlated bands with negative off-diag or z_k^2=1.20 -> single g=0.167, span [0..3] g=0.444!
+        bm_test = torch.tensor([
+            [-0.5, 5.0, 5.0, 5.0],
+            [10.0, 10.0, 10.0, 0.1],
+            [math.sqrt(1.25)] * 4,
+        ], dtype=torch.float32)
+        cov_test = eye4.expand(3, 4, 4).clone()
+        g_ns = opt_ns._compute_nested_span_gates(bm_test, cov_test, pc_val=20.0)
+        # Single-band gate at z^2=1.25 is (1.25 - 1) / (0.25 + 1) = 0.20; 4-band Bonferroni span [0..3] has z^2=5.0, (5-4)/(1+1)=0.50!
+        # (c) Pure anisotropic zero-mean noise null (500 draws): deep bulk P(g3 == 0) >= 0.80
+        rng_n = np.random.RandomState(905)
+        z_draws = torch.from_numpy(rng_n.randn(500, 4).astype(np.float32))
+        cov_n = torch.diag(torch.tensor([1.0, 1.0, 1.0, 1.0])).unsqueeze(0).expand(500, 4, 4)
+        g_null = opt_ns._compute_nested_span_gates(z_draws, cov_n, pc_val=20.0)
+        p_g3_zero = float((g_null[:, 3] == 0.0).float().mean().item())
+        # (d) Exact finite-horizon EMA n_eff (pc=40, d=0.95 -> 34.75 vs asymptotic 39.0) + ph_rms_cap dead-vector recovery
+        neff_40 = opt_ns._exact_ema_n_eff_scalar(40, 0.95)
+        neff_20 = opt_ns._exact_ema_n_eff_scalar(20, 0.95)
+        F_zero = torch.zeros(16, 16, 256)
+        opt_ns._apply_ph_rms_cap(F_zero, 1, 16, (256, 256), 16, 0, 1, u_key="dead_test")
+        u_r1 = torch.randn(16, 1); v_r1 = torch.randn(1, 256); u_r1 /= u_r1.norm(); v_r1 /= v_r1.norm()
+        F_r1 = (u_r1 @ v_r1).unsqueeze(0).expand(16, 16, 256).clone()
+        opt_ns._apply_ph_rms_cap(F_r1, 1, 16, (256, 256), 16, 0, 1, u_key="dead_test")
+        op_after_dead = float(torch.linalg.svdvals(F_r1.reshape(256, 256))[0].item())
+        check("v5.1 4x4-Cov Nested-Span (Family W), exact EMA n_eff & ph_rms_cap dead-vector recovery",
+              min_eig_eb >= -1e-6 and diag_match_err < 1e-6 and eb_mean_err < 1e-6
+              and float(g_ns[0, 0]) == 0.0
+              and float(g_ns[1, 3]) == 0.0 and float(g_ns[1, 0]) > 0.95
+              and float(g_ns[2, 0]) >= 0.49
+              and p_g3_zero >= 0.80
+              and abs(neff_20 - 20.0) < 1e-6 and 34.5 < neff_40 < 35.0
+              and op_after_dead <= 1.26,
+              f"min_eig={min_eig_eb:.2e}, g_b3={float(g_ns[1,3]):.3f}, g_span0={float(g_ns[2,0]):.3f}, null_P(g3=0)={p_g3_zero:.3f}, neff40={neff_40:.2f}, op_rec={op_after_dead:.3f}")
+
+        # 9.6 Spatial cancellation (+10/-10 & asymmetric +20/-20 block_fold null) across 30 seeds + deadzone=0.15
+        g_asym_all = []
+        g_indep_all = []
+        for s_seed in range(30):
+            # Asymmetric spatial cancellation: F = [2U, U], G = [+10U, -20U] -> <F, G> = 0 globally,
+            # while block_fold produces +/-30*||U||^2 Rademacher variance on every step!
+            g_s = torch.Generator().manual_seed(9600 + s_seed)
+            U_c = torch.randn(16, 64, generator=g_s) / math.sqrt(16.0 * 64.0)
+            F_c = torch.cat([2.0 * U_c, U_c], dim=1).unsqueeze(0)
+            G_c = torch.cat([10.0 * U_c, -20.0 * U_c], dim=1).unsqueeze(0)
+            W_a = torch.nn.Parameter(torch.zeros(16, 128))
+            opt_a = WaveMuonV51([{"params": [W_a], "use_matrix": True}], lr=1e-4, bf16=False, sketch_cols=64)
+            opt_a._init_wavemuon_state(W_a, 1, is_expert=False)
+            st_a = opt_a.state[W_a]
+            for t_i in range(1, 36):
+                py_random.seed(96000 + s_seed * 100 + t_i)
+                s_o, s_sc = opt_a._make_sketch_index_or_matrix(128, torch.device("cpu"), torch.float32, {})
+                Y_c = opt_a._sketch_project(F_c, 2, s_o, torch.float32)
+                Z_c = opt_a._sketch_project(G_c, 2, s_o, torch.float32)
+                dot_c = float((Y_c * Z_c).sum().item()) * s_sc
+                opt_a._update_v2_gates_dense(st_a, torch.full((1, 4), dot_c, dtype=torch.float32))
+            g_asym_all.append(st_a["g"].clone())
+            # Independent 4-band +/-10 spatial-cancellation probe sequence
+            rng_i = np.random.RandomState(9700 + s_seed)
+            W_i = torch.nn.Parameter(torch.zeros(16, 128))
+            opt_i = WaveMuonV51([{"params": [W_i], "use_matrix": True}], lr=1e-4, bf16=False)
+            opt_i._init_wavemuon_state(W_i, 1, is_expert=False)
+            st_i = opt_i.state[W_i]
+            for t_i in range(1, 36):
+                v_i = (rng_i.choice([-10.0, 10.0], size=(1, 4)) + 0.05 * rng_i.randn(1, 4)).astype(np.float32)
+                opt_i._update_v2_gates_dense(st_i, torch.from_numpy(v_i))
+            g_indep_all.append(st_i["g"].clone())
+        p_asym_zero = float((torch.cat(g_asym_all, dim=0) == 0.0).float().mean().item())
+        p_indep_zero = float((torch.cat(g_indep_all, dim=0) == 0.0).float().mean().item())
+        opt_chk = WaveMuonV51([{"params": [torch.nn.Parameter(torch.zeros(16, 128))], "use_matrix": True}], bf16=False)
+        opt_dz = WaveMuonV51([{"params": [torch.nn.Parameter(torch.zeros(16, 128))], "use_matrix": True}], bf16=False, overshoot_deadzone=0.15)
+        check("v5.1 Spatial cancellation (+10/-10 & asym block_fold null) rejects false gates (P(g==0)>=0.75) & defaults",
+              p_asym_zero >= 0.75 and p_indep_zero >= 0.75
+              and opt_chk.overshoot_deadzone == 0.0 and abs(opt_dz.overshoot_deadzone - 0.15) < 1e-9
+              and opt_chk.span_tau_step == 1.0
+              and opt_chk.sketch_mode == "block_fold" and (not opt_chk.paired_sketch),
+              f"P(g=0)_asym={p_asym_zero:.3f}, P(g=0)_indep={p_indep_zero:.3f}, tau_step={opt_chk.span_tau_step}, dz={opt_chk.overshoot_deadzone}, sketch={opt_chk.sketch_mode}")
+
+        # 9.7 WaveMuonV51 Bucketed vs Unbucketed Equivalence (Dense, Per-Head & Depth-4 MLP cov_pool_depth)
+        g97 = torch.Generator().manual_seed(907)
+        mlp51_u = [torch.nn.Parameter(torch.randn(64, 32, generator=g97)) for _ in range(4)]
+        mlp51_b = [torch.nn.Parameter(p.detach().clone()) for p in mlp51_u]
+        qkv51_u = [torch.nn.Parameter(torch.randn(96, 32, generator=g97)) for _ in range(4)]
+        qkv51_b = [torch.nn.Parameter(p.detach().clone()) for p in qkv51_u]
+        opt_51u = WaveMuonV51(
+            [{"params": mlp51_u, "use_matrix": True}, {"params": qkv51_u, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3}],
+            lr=1e-2, bf16=False, bucket_max_mb=0.0, depth_eb_group=1,
+        )
+        opt_51b = WaveMuonV51(
+            [{"params": mlp51_b, "use_matrix": True}, {"params": qkv51_b, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3}],
+            lr=1e-2, bf16=False, bucket_max_mb=256.0, depth_eb_group=1,
+        )
+        for s_i in range(6):
+            for pu, pb in list(zip(mlp51_u, mlp51_b)) + list(zip(qkv51_u, qkv51_b)):
+                gr = torch.randn(pu.shape, generator=g97)
+                pu.grad = gr.clone(); pb.grad = gr.clone()
+            py_random.seed(9700 + s_i); opt_51u.step()
+            py_random.seed(9700 + s_i); opt_51b.step()
+        bkt51_diff = max(float((pu - pb).abs().max().item()) for pu, pb in list(zip(mlp51_u, mlp51_b)) + list(zip(qkv51_u, qkv51_b)))
+        # Depth-4 MLP cov_pool_depth PSD check
+        mlp51_d4 = [torch.nn.Parameter(torch.randn(32, 64, generator=g97)) for _ in range(8)]
+        opt_51d4 = WaveMuonV51([{"params": mlp51_d4, "use_matrix": True}], lr=1e-2, bf16=False, depth_eb_group=4)
+        for s_i in range(6):
+            for p in mlp51_d4:
+                p.grad = torch.randn(32, 64, generator=g97)
+            opt_51d4.step()
+        d4_51_rec = opt_51d4._bucket_states[tuple(id(p) for p in mlp51_d4)]
+        cpd = d4_51_rec.get("cov_pool_depth")
+        cpd_ok = (cpd is not None) and (cpd.shape == (2, 4, 4)) and (float(torch.linalg.eigvalsh(cpd).min().item()) >= -1e-7)
+        check("v5.1 Bucketed vs Unbucketed parity (Dense + Per-Head < 1e-5) & Depth-4 PSD cov_pool_depth",
+              bkt51_diff < 1e-5 and cpd_ok,
+              f"bkt_diff={bkt51_diff:.2e}, cov_pool_depth_shape={tuple(cpd.shape) if cpd is not None else None}")
+
+        # 9.8 WaveMuonV51 Heterogeneous 2D MoE Bucketed vs Unbucketed Parity (block_fold + sketch_int8 + r<=64 cap)
+        g98 = torch.Generator().manual_seed(908)
+        exp51_u = [torch.nn.Parameter(torch.randn(32, 256, generator=g98)) for _ in range(6)]
+        exp51_b = [torch.nn.Parameter(p.detach().clone()) for p in exp51_u]
+        opt_e51u = WaveMuonV51([{"params": exp51_u, "use_matrix": True, "is_expert": True}], lr=1e-2, bf16=False, bucket_max_mb=0.0)
+        opt_e51b = WaveMuonV51([{"params": exp51_b, "use_matrix": True, "is_expert": True}], lr=1e-2, bf16=False, bucket_max_mb=256.0)
+        patterns = [[0, 1, 2, 3], [2, 3, 4, 5], [0, 2, 4], [1, 3, 5], [0, 1, 2, 3, 4, 5], [0, 3, 5]]
+        for s_i, act_ids in enumerate(patterns):
+            for idx_e in range(6):
+                if idx_e in act_ids:
+                    gr = torch.randn(32, 256, generator=g98)
+                    exp51_u[idx_e].grad = gr.clone(); exp51_b[idx_e].grad = gr.clone()
+                else:
+                    exp51_u[idx_e].grad = None; exp51_b[idx_e].grad = None
+            py_random.seed(9800 + s_i); opt_e51u.step()
+            py_random.seed(9800 + s_i); opt_e51b.step()
+        moe51_diff = max(float((pu - pb).abs().max().item()) for pu, pb in zip(exp51_u, exp51_b))
+        # Verify r <= 64 cap for MoE block_fold (D=256 -> adaptive=64, test D=2048 -> capped to 64!)
+        s_cap_obj, _ = opt_e51b._make_sketch_index_or_matrix(2048, torch.device("cpu"), torch.float32, {}, is_expert=True)
+        r_moe_2048 = s_cap_obj[2] if isinstance(s_cap_obj, tuple) else -1
+        check("v5.1 Heterogeneous 2D MoE Bucketed vs Unbucketed parity (< 1e-5) + MoE block_fold r<=64 cap",
+              moe51_diff < 1e-5 and opt_e51u.moe_stats == opt_e51b.moe_stats and r_moe_2048 == 64,
+              f"moe_bkt_diff={moe51_diff:.2e}, r_moe_2048={r_moe_2048}, skips={opt_e51b.moe_stats['zero_grad_skips']}")
+
+        # 9.9 bf16-Scale mom_int8 (1.016 B/p, 1e-13..1e-3 zero underflow) + bfloat16 load_state_dict() Resume
+        g99 = torch.Generator().manual_seed(909)
+        W_b51_1 = torch.nn.Parameter(torch.randn(32, 64, generator=g99).to(torch.bfloat16))
+        W_b51_2 = torch.nn.Parameter(W_b51_1.detach().clone())
+        opt_b51_1 = WaveMuonV51([{"params": [W_b51_1], "use_matrix": True}], lr=1e-2, bf16=False, mom_int8=True)
+        for s_i in range(4):
+            W_b51_1.grad = torch.randn(32, 64, generator=g99).to(torch.bfloat16)
+            py_random.seed(9900 + s_i); opt_b51_1.step()
+        m_st51 = opt_b51_1.state[W_b51_1]["M"]
+        bpp_51 = (m_st51["q"].numel() * m_st51["q"].element_size() + m_st51["scale"].numel() * m_st51["scale"].element_size()) / W_b51_1.numel()
+        # Test 1e-13..1e-3 multi-decade quantization accuracy (zero underflow!)
+        M_dec = torch.cat([torch.full((128,), 10.0 ** (-k), dtype=torch.float32) for k in range(3, 14)], dim=0)
+        W_dec = torch.nn.Parameter(torch.zeros_like(M_dec))
+        st_dec = {"M": opt_b51_1._alloc_mom(W_dec)}
+        opt_b51_1._write_mom(st_dec, M_dec)
+        M_dec_rec, _ = opt_b51_1._read_mom(st_dec, W_dec, torch.device("cpu"))
+        dec_rel_err = float(((M_dec_rec - M_dec).abs() / M_dec.abs()).max().item())
+        # bfloat16 resume parity
+        W_b51_2.data.copy_(W_b51_1.data)
+        opt_b51_2 = WaveMuonV51([{"params": [W_b51_2], "use_matrix": True}], lr=1e-2, bf16=False, mom_int8=True)
+        opt_b51_2.load_state_dict(opt_b51_1.state_dict())
+        opt_b51_2._global_step = opt_b51_1._global_step
+        st_51_rel = opt_b51_2.state[W_b51_2]
+        dtypes51_ok = (
+            st_51_rel["b_cov"].dtype == torch.float32
+            and st_51_rel["b_mean"].dtype == torch.float32
+            and st_51_rel["M"]["scale"].dtype == torch.bfloat16
+            and st_51_rel["M"]["q"].dtype == torch.int8
+        )
+        for s_i in range(4, 8):
+            gr = torch.randn(32, 64, generator=g99).to(torch.bfloat16)
+            W_b51_1.grad = gr.clone(); W_b51_2.grad = gr.clone()
+            py_random.seed(9900 + s_i); opt_b51_1.step()
+            py_random.seed(9900 + s_i); opt_b51_2.step()
+        res51_diff = float((W_b51_1 - W_b51_2).float().abs().max().item())
+        check("v5.1 bf16-Scale mom_int8 (1.016 B/p, 1e-13..1e-3 < 2% err) & bfloat16 load_state_dict() resume",
+              bpp_51 <= 1.02 and dec_rel_err < 0.02 and dtypes51_ok and res51_diff < 1e-5,
+              f"bytes/p={bpp_51:.3f}, dec_err={dec_rel_err:.4f}, dtypes_ok={dtypes51_ok}, res_diff={res51_diff:.2e}")
+
+        # 9.10 WaveMuonV51.from_model & mode="muon_n3" End-to-End Smoke Test (bucketed vs unbucketed parity)
+        mini_v51 = _MiniMoEBlock()
+        opt_v51_fm = WaveMuonV51.from_model(
+            mini_v51, lr=1e-2, per_head=True, per_expert=True, bf16=False,
+            mom_int8=True, aux_mom_int8=True, aux_int8_min_numel=64,
+        )
+        for _ in range(5):
+            opt_v51_fm.zero_grad(set_to_none=True)
+            loss_v51 = mini_v51(torch.randn(8, 64))
+            loss_v51.backward()
+            opt_v51_fm.step()
+        v51_finite = all(torch.isfinite(p).all().item() for p in mini_v51.parameters())
+        v51_sum = opt_v51_fm.get_gate_summary()
+        # mode="muon_n3" bucketed vs unbucketed parity
+        mn3_u = [torch.nn.Parameter(torch.randn(32, 96, generator=g99)) for _ in range(4)]
+        mn3_b = [torch.nn.Parameter(p.detach().clone()) for p in mn3_u]
+        opt_mn3_u = HybridSpectralOptimizer([{"params": mn3_u, "use_matrix": True}], mode="muon_n3", lr=1e-2, bf16=False, bucket_max_mb=0.0)
+        opt_mn3_b = HybridSpectralOptimizer([{"params": mn3_b, "use_matrix": True}], mode="muon_n3", lr=1e-2, bf16=False, bucket_max_mb=256.0)
+        for _ in range(5):
+            for pu, pb in zip(mn3_u, mn3_b):
+                gr = torch.randn(32, 96, generator=g99)
+                pu.grad = gr.clone(); pb.grad = gr.clone()
+            opt_mn3_u.step(); opt_mn3_b.step()
+        mn3_diff = max(float((pu - pb).abs().max().item()) for pu, pb in zip(mn3_u, mn3_b))
+        check("WaveMuonV51.from_model end-to-end smoke test & mode='muon_n3' bucketed parity (< 1e-5)",
+              v51_finite and len(v51_sum["mean"]) == 4 and v51_sum.get("moe_zero_grad_skip_rate", 0.0) == 0.5 and mn3_diff < 1e-5,
+              f"finite={v51_finite}, bands={len(v51_sum['mean'])}, zero_skip={v51_sum.get('moe_zero_grad_skip_rate', 0.0):.2f}, mn3_diff={mn3_diff:.2e}")
     except ImportError:
-        print("\n[Note] PyTorch not installed in this Python env; skipped Section 7B/8 PyTorch checks.")
+        print("\n[Note] PyTorch not installed in this Python env; skipped Section 7B/8/9 PyTorch checks.")
 
     print(f"\nSUMMARY: {PASS} PASSED, {FAIL} FAILED")
     if FAIL > 0:

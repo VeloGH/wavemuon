@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wavemuon"
-version = "5.0.0"
-description = "WaveMuon v5: Zero-Overshoot Tangent-Quintic Cascades, 4-Band Spectral Filtration, Triton SYRK, Correlation-Exact EB, and Native <40 GiB int8 MoE Optimization"
+version = "5.1.0"
+description = "WaveMuon v5.1.0: 3-Step Cubic-Stabilized Nonic Cascades (N3), Fused bf16 X-Space & dual-fp16 Gram-Space Triton Kernels, Single-Pass int8/log2-uint8 Quantization, 4x4-Covariance Nested-Span Gating, and Native <40 GiB 6.9B MoE Optimization"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -41,4 +41,4 @@ dev = [
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-py-modules = ["wavemuon", "triton_syrk"]
+py-modules = ["wavemuon", "triton_syrk", "triton_quant"]
