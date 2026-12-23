@@ -106,7 +106,7 @@ Every GPU table below (Tracks 0–3) was measured **side-by-side on the exact sa
 | **`v51_ph` / `v51_as` (default)** | **`6.28575 ± 0.00160`** (**`536.87`**) | `7.13651 ± 0.02161` (`1257.04`) | **`7.39978 ± 0.02029`** | `36.3` |
 | **`v51_ph_i8` / `v51_as_i8`** | `6.28844 ± 0.00463` (`538.31`) | `7.14257 ± 0.01973` (`1264.67`) | `7.42169 ± 0.05821` | `36.8` |
 
-### 3. Track 2 — `Qwen2.5-1.5B-Instruct` 60-Step GRPO, $`3\times`$-LR Shock, & CoT SFT (`Base = 62.50%`)
+### 3. Track 2 — `Qwen2.5-1.5B-Instruct` 60-Step GRPO, 3×-LR Shock, & CoT SFT (`Base = 62.50%`)
 
 | Sub-Track / Optimizer (`A100-80GB`) | LR | Steps / Seed | Peak | Final | $`\mathrm{KL}_3`$ | $`\mathrm{KL}_{15}`$ | $`\Delta\mathrm{NLL}`$ | Opt ms | Train / State MB |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
