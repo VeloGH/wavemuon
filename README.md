@@ -1,38 +1,32 @@
-# WaveMuon v3: Distribution-Free, Zero-Overhead Spectral Wavelet Gating Unifying Matrix Optimization Across Pretraining, RLVR, and MoE
+# WaveMuon v4.1: Correlation-Exact Spectral Gating, Extreme-LR Trust-Region Stability, 2D MoE Bucketing, and Native Blockwise `int8` Momentum
 
-[![Paper v3](https://img.shields.io/badge/Paper%20%28v3%29-23%20Pages%20PDF-b31b1b.svg)](paper/main_v3.pdf)
+[![Paper v4.1](https://img.shields.io/badge/Paper%20%28v4.1%29-18%20Pages%20PDF-b31b1b.svg)](paper/main_v4.pdf)
+[![Paper v3](https://img.shields.io/badge/Paper%20%28v3%29-23%20Pages%20PDF-5c6bc0.svg)](paper/main_v3.pdf)
 [![Paper v2](https://img.shields.io/badge/Paper%20%28v2%29-22%20Pages%20PDF-7f8c8d.svg)](paper/main.pdf)
-[![Lean 4](https://img.shields.io/badge/Lean%204-90%20Theorems%20%7C%200%20sorry-2e7d32.svg)](lean/WaveMuon.lean)
-[![Verification](https://img.shields.io/badge/Audit%20Suite-40%2F40%20PASS-1565c0.svg)](src/verify_all.py)
+[![Lean 4](https://img.shields.io/badge/Lean%204-114%20Theorems%20%7C%200%20sorry-2e7d32.svg)](lean/WaveMuon.lean)
+[![Verification](https://img.shields.io/badge/Audit%20Suite-57%2F57%20PASS-1565c0.svg)](src/verify_all.py)
 [![License](https://img.shields.io/badge/License-MIT-555555.svg)](LICENSE)
 
 **Author:** VeloGH
 
-> **Release Note (v3.0.0):** This release ships the **WaveMuon v3** optimizer (`src/wavemuon.py`), the complete **23-page WaveMuon v3 research paper** ([`paper/main_v3.pdf`](paper/main_v3.pdf) / [`paper/main_v3.tex`](paper/main_v3.tex), alongside the preserved 22-page v1/v2 paper [`paper/main.pdf`](paper/main.pdf)), **90 machine-checked Lean 4 theorems** (0 `sorry`, 16 `#print axioms` checks), **40/40 verification checks** (35 NumPy/math checks + 5 PyTorch CPU integration checks), and full **A100-40GB `bf16` Track A–D benchmarks** (`results/exp_v3_gpu_results.json`, `results/v3_cpu_ablation_results.json`).
+> **Release Note (v4.1.0):** This release ships the **WaveMuon v4.1** optimizer (`src/wavemuon.py`, `WaveMuonV4.from_model`), the standalone **18-page WaveMuon v4/v4.1 research paper** ([`paper/main_v4.pdf`](paper/main_v4.pdf) / [`paper/main_v4.tex`](paper/main_v4.tex), alongside the untouched 23-page v3 paper [`paper/main_v3.pdf`](paper/main_v3.pdf) and 22-page v1/v2 paper [`paper/main.pdf`](paper/main.pdf)), **114 standalone Lean 4 theorems** (0 `sorry`, 0 warnings, 23 `#print axioms` checks), **57/57 deterministic CPU audit checks** (`src/verify_all.py`), and full **NVIDIA L4 (24 GB), A100-40GB, and A100-80GB `bf16` benchmarks** (`results/v4_cpu_ablation_results.json`, `results/exp_v4_gpu_results.json`, `results/exp_v41_gpu_results.json`, `results/exp_v41_final_a100_results.json`).
 
 ---
 
 ## Overview
 
-Spectral matrix optimizers such as **Muon** and **Polar Express** deliver major speedups over AdamW in clean large-batch LLM pretraining, yet exhibit severe variance amplification, KL drift, catastrophic forgetting, and policy collapse under low-SNR post-training regimes such as RLVR/GRPO. Recent 2026 spectral-band filters point in directly opposite directions:
+Spectral matrix optimizers such as **Muon** and **Polar Express** deliver major compute efficiency gains over AdamW in clean large-batch LLM pretraining, yet exhibit severe variance amplification, KL drift, catastrophic forgetting, and policy collapse under low-SNR post-training regimes such as RLVR/GRPO. Prior 2026 spectral-band filters pull in directly opposite directions:
 
 - **Pion** (Fan et al., `arXiv:2605.19282`): fixed high-pass Newton–Schulz filter stabilizing RLVR at the cost of severe pretraining degradation.
-- **BulkBoost** (Chaitanya, Zhou & Gionis, `arXiv:2610.07497`): two-band bulk boost calibrated with an isotropic Marchenko–Pastur edge—strong in pretraining, but degrades under RLVR/anisotropic noise and incurs heavy full-SVD overhead when computed exactly.
+- **BulkBoost** (Chaitanya, Zhou & Gionis, `arXiv:2610.07497`): two-band bulk boost calibrated with an isotropic Marchenko–Pastur edge—strong in pretraining, but degrades under RLVR/anisotropic noise and incurs heavy exact-SVD overhead.
 - **Spectrally Targeted Muon (STM)** (Goyal & Ramkumar, `arXiv:2610.10965`): shifted-Gram Newton–Schulz orthogonalization above or below a manually fixed threshold $`\tau`$—where `STM-Below` wins in pretraining and `STM-Above` wins in RLVR.
 
-Building directly on this spectral-band shaping literature rather than claiming to invent band equalization, **WaveMuon** resolves the contradiction across manual, single-regime filters:
+Building on our earlier **WaveMuon v1–v3** foundations (Water-Filling Soft-Polar Optimality, Matrix Stein Kronecker-Anisotropy Bias, Distribution-Free Temporal Cross-Alignment, the unique extremal dyadic quintic $`p_{\mathrm{opt}}(x) = \frac{9}{4}x - \frac{5}{2}x^3 + \frac{5}{4}x^5`$, exact 15-matmul cubic-quintic high-pass filtration $`F_0^{\mathrm{v3}}(s) = 2s^3 - s^5`$, and $`\chi_1^2`$-thresholded James–Stein gating), **WaveMuon v4.1** resolves the four remaining bottlenecks diagnosed in v3:
 
-1. **Dual-Geometry Spectral Descent Theory (Theorem 1):** Under a dual spectral-plus-per-mode curvature smoothness surrogate in the singular basis of $`M`$, proves that the unique maximizer over mode gains is *Water-Filling Soft-Polar Shrinkage* $`\phi_i^* = \mathrm{sign}(c_i)\min(|c_i|/h_i, R^*)`$ with exact value $`\mathcal{D}(\phi^*) = \frac{1}{2}\sum_i \phi_i^* c_i = \frac{1}{2}\sum_i |\phi_i^*|\,|c_i|`$, unifying Muon, Pion, BulkBoost, and RIE while proving an exact $`\Omega(m/r)`$ surrogate collapse and negative-certificate (exact quadratic divergence) window for vanilla Muon on rank $`r`$ noisy gradients.
-2. **Exact Odd-Monomial Matrix Divergence & Kronecker Anisotropy Bias (Theorem 2):** Proves $`\mathrm{div}_M(M(M^\top M)^k) = (m+n+k)t_k + \sum_{r=1}^{k-1} t_r t_{k-r}`$ and shows that isotropic Matrix Stein suffers a strictly positive $`\sigma^4 mn[n(\kappa_R-1) + m(\kappa_C-1) + (\kappa_R\kappa_C-1)]`$ false-signal bias under row/column heteroscedasticity.
-3. **Distribution-Free Temporal Cross-Alignment & Implicit Secant Brake (Theorem 3):** Evaluates $`\langle G_t, D_k(M_{t-1})\rangle_F`$ before updating $`M_{t-1}`$—strictly unbiased under arbitrary anisotropic/heavy-tailed/GRPO noise, and automatically braking oscillating high-curvature spikes.
-4. **Extremal Monotone Dyadic Quintic (Theorem 4):** Proves $`p_{\mathrm{opt}}(x) = \frac{9}{4}x - \frac{5}{2}x^3 + \frac{5}{4}x^5`$ uniquely maximizes initial lift slope among monotone odd quintics on $`[0,1]`$ (exact 4-bit dyadic rationals, zero `bfloat16` rounding error, zero overshoot).
-5. **v2 Core Upgrades (Theorems 5–7):** Zero-extra-matmul 15-matmul filtration $`(X_0, X_1, X_5)`$, unbiased remainder-absorbing block sketch, von Neumann first-difference detrended variance (**800× less drift bias vs pre-update EMA / 722× vs post-update** at $`d=0.95`$), and confidence-gated redistribution ($`w_{\mathrm{conf}} = \max(0, 2g_{\max}-1)^2`$, capped at $`\rho_{\max} = 5/4`$, preserving $`\|\Delta\|_{\mathrm{op}} \le 1`$ when $`g_{\max} \le 1/2`$).
-6. **v3 Upgrades (Lean 4 Theorems J–L, `WaveMuonV3.from_model`):**
-   - **15-Matmul Cubic-Quintic High-Pass Recovery (Theorem J):** Factors Step 1 of $`p_{\mathrm{opt}}`$ as $`F_0^{\mathrm{v3}}(s) = 2s^3 - s^5`$ and $`X_1 = \frac{9}{4}X_0 - \frac{5}{4}F_0^{\mathrm{v3}}`$, recovering super-linear high-pass filtering (200× sharper suppression at $`s=0.05`$ vs v2's linear floor) with **0 extra matmuls** over vanilla Muon `NS5`.
-   - **Noise-Floor Thresholded James–Stein Gate (Theorem K):** $`g_k^{\mathrm{v3}} = \mathbf{1}_{\bar{b}_k > 0} \cdot \frac{(z_k^2 - \tau_0)_+}{(z_k^2 - \tau_0)_+ + c_0}`$ ($`\tau_0 = 1, c_0 = 1`$) cuts pure-noise mean leakage $`2.28\times`$ from `0.172` to `0.0753` (zeroing `84.1%` of pure-noise draws) while keeping $`g(z=4) = 0.9375`$.
-   - **Adaptive Cache-Line Stratified Partition Sketch:** Scales sketch width as $`r(D) = \min(D, \max(64, 16\lceil 2\sqrt{D}/16\rceil))`$ over disjoint 16-column tiles (strictly unbiased even on prime dimensions such as $`D=1009`$, verified to $`6.02\times 10^{-14}`$), paired with von Neumann detrended first-difference variance to recover wide-MLP gates.
-   - **Hierarchical Empirical-Bayes Pooling (Theorem L) & Persistent Per-Expert Sketches:** Shrinks noisy per-head/per-expert estimates toward layer-pooled priors and keeps per-expert `Y_prev` persistent across sparse MoE visits (`4.6×` higher Auto-Sleep rate on 16-expert MoE).
-   - **Chunked Cross-Layer Shape Bucketing & Optional CPU Momentum Offload (`mom_offload=True`):** Batches identical matrix shapes across layers (collapsing `Qwen2.5-1.5B` per-head latency from `677.1 ms` unbucketed to `423.9 ms`, faster than fixed-filter Pion) and runs 6.9B `OLMoE-1B-7B` GRPO cleanly on a 40GB A100.
+1. **Correlation-Exact Hierarchical Empirical-Bayes Pooling (Lean 4 Theorem M):** Directly tracks von Neumann detrended variance on the pooled subgroup mean $`\bar{b}_{\mathrm{pool},t}`$ and subtracts $`\frac{G}{G-1}(\overline{\mathrm{SE}}^2 - \widehat{\mathrm{SE}}_{\mathrm{pool}}^2)`$, canceling arbitrary cross-head/expert minibatch correlation $`\rho \in [0, 1]`$ (fixing v3's up-to-$`16\times`$ independence variance underestimation under shared-minibatch GRPO).
+2. **Quarter-Power Energy-Balanced Shrinkage, Sign-Safe Floor, & Pre-Multiplied Epilogue (Lean 4 Theorem N + v4.1):** Gently balances band shrinkage via $`c_{0,k} = c_0 \cdot \mathrm{clip}((E_k / \bar{E})^{0.25}, 0.85, 1.35)`$ from L2-hot sketches (keeping pure-noise deactivation invariant while improving noisy pretraining by `-29` to `-34` PPL), pairs an opt-in sign-respecting floor applied strictly when $`\bar{b}_k > 0`$ (`anti_inv_floor=0.0` default), and folds the confidence boost scalar $`\alpha_{\mathrm{red}}`$ directly into $`(c_0, c_1, c_2)`$ before the 3-band telescoping pass.
+3. **High-Pass Warm-Start, Lag-1 Overshoot Brake, & Warm-Started Per-Head Trust-Region Cap (Lean 4 Theorem O):** Starts at $`g_{\mathrm{init}} = [1.0, 0.50, 0.25]`$ with immediate Step-2 negative damping, brakes valley oscillation via $`\beta_{\mathrm{osc}}(\rho_1) = 1 + \min(0, \rho_1)`$, and caps stacked per-head operator norms (motivated by the exact $`\sqrt{H}`$ low-rank inflation bound $`\sum_{h=1}^H \lVert P_h v \rVert_2^2 \le H \lVert v \rVert_2^2`$) via warm-started 2-iteration power checks—delivering **`+37.76` percentage points** of `3×`-LR shock survival over v3.
+4. **Vectorized Zero-Copy Engine, Active 2D MoE Bucketing, `@torch.compile`, & Native Blockwise `int8` Momentum (Lean 4 Theorem P):** Uses divisor-snapped zero-copy stratified views (default, $`1/K`$ HBM reads; opt-in `sketch_mode="block_fold"` for zero variance on localized single-tile spikes), contiguous $`(P, B, 3)`$ bucket state, vectorized cross-layer bucketing for awake 2D MoE experts (`5.60×` speedup on 16-expert MoE), gap-aware MoE EMA decay, optional `compile_epilogue=True` (`1.03×` Muon on 7B `bf16` MLPs), and native blockwise `int8` momentum (`mom_int8=True`, block size `128`, `1.031 B/param`, **`3.88×` smaller VRAM**, `cos_sim = 1.000000`).
 
 ---
 
@@ -43,17 +37,28 @@ pip install -e .
 ```
 
 ```python
-from wavemuon import WaveMuonV3  # or WaveMuon for v2
+from wavemuon import WaveMuonV4  # backward-compatible WaveMuonV3 / WaveMuon also exported
 
-# Automatically partitions Attention (per-head 3D NS + Hierarchical EB),
-# MoE experts (persistent sketches + Auto-Sleep), dense hidden matrices
-# (chunked cross-layer shape bucketing), and auxiliary AdamW parameters.
-optimizer = WaveMuonV3.from_model(
+# Standard bf16/fp32 WaveMuon v4.1 with optional @torch.compile epilogue fusion:
+optimizer = WaveMuonV4.from_model(
     model,
     lr=5e-5,
     per_head=True,
     per_expert=True,
     bucket_max_mb=256.0,
+    compile_epilogue=True,   # optional Triton fusion for 3-band telescoping (1.03x Muon on 7B MLP)
+)
+
+# Memory-efficient Native Blockwise int8 Momentum (3.88x smaller momentum VRAM, 0 CPU offload):
+optimizer_i8 = WaveMuonV4.from_model(
+    model,
+    lr=5e-5,
+    per_head=True,
+    per_expert=True,
+    bucket_max_mb=128.0,
+    mom_int8=True,
+    mom_bf16=True,
+    mom_offload=False,
 )
 ```
 
@@ -61,87 +66,72 @@ For full Hugging Face TRL GRPO post-training, see [`examples/trl_grpo_wavemuon.p
 
 ---
 
-## WaveMuon v3 Empirical Results (Live NVIDIA A100-SXM4-40GB `bf16`)
+## WaveMuon v4.1 Empirical Results (Live NVIDIA L4, A100-40GB, & A100-80GB `bf16`)
 
-All multi-seed standard deviations below report unbiased sample SD (`ddof=1`). Raw logs: [`results/exp_v3_gpu_results.json`](results/exp_v3_gpu_results.json) and [`results/v3_cpu_ablation_results.json`](results/v3_cpu_ablation_results.json).
+All multi-seed standard deviations below report unbiased sample SD (`ddof=1`). Raw verified JSON logs: [`results/v4_cpu_ablation_results.json`](results/v4_cpu_ablation_results.json), [`results/exp_v4_gpu_results.json`](results/exp_v4_gpu_results.json), [`results/exp_v41_gpu_results.json`](results/exp_v41_gpu_results.json), and [`results/exp_v41_final_a100_results.json`](results/exp_v41_final_a100_results.json).
 
-### 1. Track A — `bf16` Speed Scaling & Chunked Shape Bucketing
+### 1. Track A — A100-40GB `bf16` Kernel Speed, `@torch.compile`, and `int8` Momentum VRAM
 
-| Benchmark (`A100-40GB bf16`) | Muon (unbkt) | Muon+PH (bkt) | WaveMuon v2 | **WaveMuon v3 (bkt)** | Highlight |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| 7B Attn (`4096×4096`, 4L) | `40.24 ms` | `38.75 ms` | `41.46 ms` | **`41.94 ms`** | `1.04–1.08×` Muon |
-| 7B MLP (`4096×11008`, 4L) | `80.55 ms` | `80.80 ms` | `86.35 ms` | **`87.14 ms`** | `1.08×` Muon |
-| `Qwen2.5-1.5B` (196 mats, Dense) | `337.32 ms` | — | `545.26 ms` | **`407.27 ms`** | `1.34×` faster than v2 |
-| `Qwen2.5-1.5B` (196 mats, Per-Head) | `364.98 ms` | `290.57 ms` | `590.41 ms` | **`423.87 ms`** | `1.60×` vs unbkt v3+PH (`677.08 ms`), `1.39×` vs v2+PH |
+| Benchmark (`A100-40GB bf16`) | `Muon` (bkt) | `v3` (bkt) | **`v4.1` (bkt)** | **`v4.1 + compile`** | **`v4.1 int8`** | Momentum VRAM (`fp32 → int8`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 7B Attn (`4096×4096`, 4L) | **`38.44 ms`** | `41.23 ms` | `41.30 ms` | **`40.41 ms`** (`1.05×`) | `44.36 ms` | `268.4 → 69.2 MB` (**`3.88×`**) |
+| 7B MLP (`4096×11008`, 4L) | **`80.98 ms`** | `85.93 ms` | `85.30 ms` | **`83.74 ms`** (**`1.03×`**) | `93.01 ms` | `721.4 → 186.0 MB` (**`3.88×`**) |
+| `Qwen2.5-1.5B` (196 mats, Dense) | **`310.66 ms`** | `389.79 ms` | `386.02 ms` | — | — | `5,240.8 MB` |
+| `Qwen2.5-1.5B` (196 mats, PH) | **`288.13 ms`** | `369.52 ms` | `368.99 ms` | **`349.50 ms`** (`1.21×`) | `445.79 ms` | `5,240.8 → 1,351.1 MB` (**`3.88×`**) |
 
-### 2. Track B — Unconfounded 3-Seed 30M GPT Pretraining & Fixed-Init 16-Expert MoE
+### 2. Track B — 3-Seed 30M GPT Pretraining & 16-Expert 2D Sparse MoE (A100-40GB `bf16`)
 
-| Regime (`A100-40GB bf16`, 3 seeds) | `Muon + PH` (unconfounded) | `WaveMuon v3` (Dense) | **`WaveMuon v3 + PH`** |
-| :--- | :---: | :---: | :---: |
-| A1 Clean (`lr=8e-3`) Val Loss ↓ | `6.0610 ± 0.0084` (PPL `428.8`) | `6.1004 ± 0.0040` (PPL `446.0`) | **`6.0424 ± 0.0049`** (PPL **`420.9`**, Welch `t = +3.30`) |
-| A2 Noisy (25% corrupt, `lr=1.5e-3`) ↓ | `7.2022 ± 0.0186` (PPL `1342.4`) | **`7.1820 ± 0.0283`** (PPL **`1315.6`**) | `7.1976 ± 0.0176` (PPL `1336.2`) |
+| Track / Optimizer (3 seeds, `ddof=1`) | A1 Clean Loss ↓ | A1 PPL ↓ | A2 Noisy Loss ↓ | A2 PPL ↓ | Opt Time | MoE Skip (Auto-Sleep) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| *B1:* `Muon + PH` (unconfounded bkt) | `6.0610 ± 0.0084` | `428.8` | `7.2022 ± 0.0186` | `1342.4` | **`10.3 ms`** | — |
+| *B1:* `WaveMuon v3 + PH` | **`6.0422 ± 0.0047`** | **`420.8`** | `7.1986 ± 0.0144` | `1337.5` | `16.5 ms` | — |
+| *B1:* `WaveMuon v4.0 + PH` (sign-safe) | `6.0459 ± 0.0029` | `422.4` | **`7.1726 ± 0.0237`** | **`1303.2`** | `20.7 ms` | — |
+| *B1:* **`WaveMuon v4.1 + PH` (default)** | `6.0472 ± 0.0026` | `422.9` | `7.1766 ± 0.0235` | `1308.5` | `20.1 ms` | — |
+| *B2 (16-Exp 2D MoE):* `Muon` (bkt) | — | — | `7.4116 ± 0.0212` | `1655.1` | **`15.95 ms`** | `0.00%` (`0.00%`) |
+| *B2 (16-Exp 2D MoE):* `WaveMuon v3 + AS` | — | — | `7.4307 ± 0.0397` | `1687.1` | `168.70 ms` | `50.34%` (`7.38%`) |
+| *B2 (16-Exp 2D MoE):* **`WaveMuon v4.1 + AS`** | — | — | `7.4249 ± 0.0490` | `1677.1` | **`30.11 ms`** (**`5.60×`** vs v3) | `44.26%` (**`11.19%`**) |
+| *B2 (16-Exp 2D MoE):* **`WaveMuon v4.1 + int8`** | — | — | **`7.3999 ± 0.0430`** | **`1635.9`** | `51.57 ms` (**`3.27×`** vs v3) | `42.39%` (`10.86%`) |
 
-**Fixed-init 16-Expert Top-2 Sparse MoE (25% noise, 200 steps, 3 seeds):**
+### 3. Track C — `Qwen2.5-1.5B-Instruct` GRPO: Safe LR, `3×`-LR Shock, and 60-Step vs `AdamW`
 
-| Optimizer | Val Loss ↓ | Opt Time | Pure Auto-Sleep Skip | Total Expert NS Skip |
-| :--- | :---: | :---: | :---: | :---: |
-| `Muon` | **`7.4118 ± 0.0193`** | **`68.0 ms`** | `0.00%` | `0.00%` |
-| `WaveMuon v2 + AS` | `7.4194 ± 0.0374` | `196.5 ms` | `1.92%` | `37.77%` |
-| **`WaveMuon v3 + AS`** | `7.4191 ± 0.0261` | `175.0 ms` | **`8.78%`** (`4.6×` v2) | **`46.54%`** |
+Base `Qwen2.5-1.5B-Instruct`: **62.50% Pass@1**, WikiText-2 NLL **2.4727**.
 
-### 3. Track C & D — `Qwen2.5-1.5B-Instruct` & 64-Expert `OLMoE-1B-7B` GRPO
+| Sub-Track / Optimizer | LR | Steps | Seeds | Peak Pass@1 ↑ | Final Pass@1 ↑ | Step-3 KL ↓ | KL₁₅ ↓ | ΔNLL ↓ | Opt ms / Peak VRAM |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| *C1 (A100):* `Muon + PH` (bkt) | `5.0e-5` | 30 | 1 | `67.19%` | `53.91%` | `0.0170` | `0.1102` | `-0.0005` | **`309.0 ms`** / `18.05 GiB` |
+| *C1 (A100):* `WaveMuon v3 + PH` | `5.0e-5` | 30 | 3 | **`75.52 ± 2.74%`** | **`75.52 ± 2.74%`** | `0.0129` | **`0.0657`** | `-0.0007` | `394.2 ms` / `18.25 GiB` |
+| *C1 (A100):* **`WaveMuon v4.1 + PH`** | `5.0e-5` | 30 | 3 | `72.14 ± 2.96%` | `70.83 ± 4.51%` | **`0.0049`** | `0.0972` | `+0.0025` | `401.3 ms` / `18.26 GiB` |
+| *C1 (A100):* **`WaveMuon v4.1 + PH + int8`** | `5.0e-5` | 30 | 1 | `72.66%` | `72.66%` | `0.0074` | `0.0862` | **`-0.0014`** | `484.4 ms` / **`14.64 GiB`** |
+| *C2 (`3×` LR, L4):* `WaveMuon v3 + PH` | `1.5e-4` | 30 | 3 | `62.24 ± 0.90%` | `45.05 ± 23.45%` | `0.1626` | `0.1366` | `+0.0029` | `1691.5 ms` / `18.25 GiB` |
+| *C2 (`3×` LR, L4):* **`WaveMuon v4.0 + PH`** | `1.5e-4` | 30 | 3 | **`72.92 ± 5.76%`** | **`70.05 ± 10.66%`** | **`0.0390`** | **`0.1227`** | **`+0.0012`** | `1785.6 ms` / `18.25 GiB` |
+| *C2 (`3×` LR, A100):* `WaveMuon v3 + PH` | `1.5e-4` | 30 | 3 | `62.50 ± 0.00%` | `28.39 ± 23.78%` | `0.1928` | `0.2933` | **`-0.0009`** | `393.8 ms` / `18.26 GiB` |
+| *C2 (`3×` LR, A100):* **`WaveMuon v4.1 + PH`** | `1.5e-4` | 30 | 3 | **`68.49 ± 6.27%`** | **`66.15 ± 5.31%`** | **`0.0384`** | **`0.1563`** | `+0.0124` | `401.2 ms` / `18.25 GiB` |
+| *C3 (60-step, A100):* `AdamW` | `1.0e-5` | 60 | 2 | `75.39 ± 1.65%` | `75.39 ± 1.65%` | `0.0540` | `0.0781` | `-0.0019` | **`38.9 ms`** / `17.41 GiB` |
+| *C3 (60-step, A100):* `WaveMuon v3 + PH` | `5.0e-5` | 60 | 2 | **`78.52 ± 0.56%`** | **`77.73 ± 1.66%`** | `0.0143` | **`0.0771`** | **`-0.0021`** | `393.6 ms` / `18.26 GiB` |
+| *C3 (60-step, A100):* **`WaveMuon v4.1 + PH`** | `5.0e-5` | 60 | 2 | `77.34 ± 2.21%` | `77.34 ± 2.21%` | **`0.0054`** | `0.0928` | `+0.0009` | `400.7 ms` / `18.26 GiB` |
 
-Base `Qwen2.5-1.5B-Instruct`: **62.50% Pass@1**, NLL **2.4727**. Base `OLMoE-1B-7B-0125-Instruct`: **4.69% Pass@1**, NLL **2.4657**.
+### 4. Track D — 6.9B 64-Expert `OLMoE-1B-7B` Native GPU `int8` Momentum Showcase (`20 steps, lr=5e-5, s=42`)
 
-| Model | Optimizer | LR | Seeds | Peak Pass@1 ↑ | Final Pass@1 ↑ | KL₁₅ ↓ | ΔNLL ↓ | Update RMS | Opt Latency |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Qwen2.5-1.5B` | `Muon + PH` (v3 bkt) | `5.0e-5` | 1 | `67.19%` | `53.91%` | `0.1102` | `-0.0005` | `4.75e-6` | **`308.5 ms`** |
-| `Qwen2.5-1.5B` | `WaveMuon v3` (Dense) | `5.0e-5` | 3 | `71.87 ± 8.15%` | `70.31 ± 6.81%` | **`0.0865`** | **`-0.0009`** | `5.57e-7` | `422.9 ms` |
-| `Qwen2.5-1.5B` | **`WaveMuon v3 + PH`** | `5.0e-5` | 3 | **`75.26 ± 2.51%`** | **`73.44 ± 0.78%`** | `0.0914` | `-0.0002` | `1.64e-6` | `454.4 ms` |
-| `Qwen2.5-1.5B` | `WaveMuon v3 + PH` | `1.5e-4` | 1 | `62.50%` | `40.62%` | `0.1787` | `+0.0001` | `2.14e-6` | `453.6 ms` |
-| `OLMoE-1B-7B`\* | `Muon` (`NS5`) | `5.0e-5` | 1 | `17.19%` | `17.19%` | `0.2221` | `-0.0212` | `1.94e-6` | `7,393 ms` |
-| `OLMoE-1B-7B`\* | `Pion` (`2605.19`) | `5.0e-5` | 1 | `19.53%` | `19.53%` | **`0.1850`** | **`-0.0260`** | `9.00e-8` | `7,787 ms` |
-| `OLMoE-1B-7B`\* | `WaveMuon v3` (Dense) | `5.0e-5` | 1 | `21.09%` | `21.09%` | `0.2074` | `-0.0201` | `4.30e-7` | `7,513 ms` |
-| `OLMoE-1B-7B`\* | **`WaveMuon v3 + AS`** | `5.0e-5` | 1 | **`22.66%`** | **`22.66%`** | `0.3584` | `+0.0022` | `1.68e-6` | **`7,294 ms`** (`32.8%` skip) |
+Base `OLMoE-1B-7B-0125-Instruct`: **4.69% Pass@1**, NLL **2.4657**.
 
-\*Track D `OLMoE-1B-7B` ran on **A100-40GB** with `ref_model` CPU offload + `mom_offload=True` (so `opt` latency includes CPU↔GPU momentum transfer and is not directly comparable to 80GB v2 timings). All four Track D optimizers shared this exact same offload setting.
+| Mode (Momentum Storage) | Step 10 ↑ | Final (20) ↑ | Step-3 KL ↓ | KL₁₅ ↓ | ΔNLL ↓ | Opt Latency ↓ | Mom GPU / CPU | Peak (Res.) VRAM | MoE Skip |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| *v3* `Muon` (`bf16` CPU offload) | `10.16%` | `17.19%` | `0.1068` | `0.2221` | `-0.0212` | `7,393 ms` | `0 / 13.4 GB` | *(offload)* | `0.0%` |
+| *v3* `Pion` (`bf16` CPU offload) | `17.19%` | `19.53%` | **`0.0545`** | **`0.1850`** | **`-0.0260`** | `7,787 ms` | `0 / 13.4 GB` | *(offload)* | `0.0%` |
+| *v3* `WaveMuon v3` (`bf16` CPU offload) | `17.97%` | `21.09%` | `0.0956` | `0.2074` | `-0.0201` | `7,513 ms` | `0 / 13.4 GB` | *(offload)* | `23.2%` |
+| *v3* `WaveMuon v3 + AS` (`bf16` CPU offload) | `18.75%` | **`22.66%`** | `0.1096` | `0.3584` | `+0.0022` | `7,294 ms` | `0 / 13.4 GB` | *(offload)* | **`32.8%`** |
+| **`muon_i8`** (GPU `int8`, 0 offload) | `14.84%` | `19.53%` | `0.1293` | `0.3393` | `-0.0200` | `2,056 ms` | **`6.92 / 0 GB`** | **`37.77`** (`33.88`) GiB | `0.0%` |
+| **`wavemuon_v41_i8`** (GPU `int8`, no AS) | **`21.88%`** | `16.41%` | `0.0827` | `0.2977` | `-0.0240` | `2,129 ms` | **`6.92 / 0 GB`** | `41.66` (`36.23`) GiB | `25.7%` |
+| **`wavemuon_v41_as_i8`** (GPU `int8`) | `18.75%` | `18.75%` | `0.0707` | `0.2989` | `-0.0201` | **`2,055 ms`** | **`6.92 / 0 GB`** | `41.66` (`36.23`) GiB | `30.0%` |
 
-- **Unconfounded Per-Head proof:** `Muon + PH` (`5e-5`) still collapses to `53.91%` on `Qwen2.5-1.5B` (matching dense `Muon`'s `53.39%` in v2), while `WaveMuon v3 + PH` hits **`73.44 ± 0.78%` Final / `75.26 ± 2.51%` Peak Pass@1** with **`-0.0002` ΔNLL** at `454.4 ms` (faster than Pion's `459.5 ms` in v2 and `1.35×` faster than `v2+PH`'s `614.5 ms`).
-- **Real 64-expert MoE win & honest KL trade-off:** On `OLMoE-1B-7B` (`40GB mom_offload`), `WaveMuon v3 + AS` achieves the highest Pass@1 (**`22.66%`**, `+5.47 pp` over `Muon`), fastest optimizer step (`7,294 ms`), and **`32.8%` total expert NS skip** (`24.3%` zero-grad + `8.4%` Auto-Sleep)—while transparently showing higher `KL₁₅` (`0.3584` vs `0.2074` for dense `v3`), motivating the upcoming v4 correlation-exact EB and per-head RMS cap.
-- **Note on v3 vs v2 clean A1 & `1.5e-4`:** `v3+PH` (`6.0424`) beats both `Muon` (`6.0733`) and unconfounded `Muon+PH` (`6.0610`), though slightly trails `v2+PH` (`6.0284`), and at `3×` aggressive `1.5e-4` finishes at `40.62%` (below `v2+PH`'s `60.94%`).
+### Transparent Summary of Key Wins & Honest Trade-Offs
 
----
+- **Extreme `3×`-LR shock survival:** On A100 `1.5e-4` (3 seeds), `v4.1+PH` lifts final Pass@1 by **`+37.76` percentage points** over `v3+PH` (`66.15 ± 5.31%` vs `28.39 ± 23.78%`), cutting Step-3 KL **`5.02×`** (`0.0384` vs `0.1928`) and cross-seed SD **`4.48×`** (replicated on L4: `+25.00` pp).
+- **60-step GRPO vs `AdamW`:** `v4.1+PH` beats tuned `AdamW` at **all 4 checkpoints** (`15/30/45/60`; final `77.34%` vs `75.39%`) with **`10.0×` lower Step-3 KL** (`0.0054` vs `0.0540`), while `v4.1+PH+int8` peaks at **`14.64 GiB`** (`2.77 GiB` below `AdamW`'s `17.41 GiB`).
+- **2D MoE acceleration & 6.9B `OLMoE` native `int8`:** Active 2D expert bucketing speeds up 16-expert MoE **`5.60×`** (`30.1` vs `168.7 ms`) with `v4.1+int8` ranking `#1` in val loss (`7.3999`). On 6.9B `OLMoE`, GPU-native `int8` (`6.92 GB` GPU / `0 MB` CPU offload) runs **`3.55×` faster** than v3 CPU-offload (`2,055` vs `7,294 ms`, **`1.00×` parity** with `muon_i8`), cuts Step-20 KL **`-40.6%`** (`0.2606` vs `0.4385`), and eliminates `v3+AS` forgetting (`ΔNLL = -0.0201`).
+- **Honest trade-offs:** (a) On short 30-step safe-LR (`5e-5`) GRPO on A100, `v4.1`'s conservative warm-start trails `v3+PH` (`70.83%` vs `75.52%`) before closing the gap by Step 60 (`77.34%` vs `77.73%`); (b) on clean `A1_clean`, `v4.1+PH` (`6.0472 ± 0.0026`) beats `Muon+PH` (`6.0610`) with half of v3's SD while sitting `+0.005` nats above `v3+PH` (`6.0422`); (c) on single-seed 20-step `OLMoE`, `v4.1_as_i8` (`18.75%`) improves KL/forgetting over `muon_i8` (`19.53%`) and `v3_as` (`22.66%`) while `v4.1_i8` peaks at Step 10 (`21.88% → 16.41%`); and (d) on 6.9B `OLMoE`, `v4.1_as_i8` holds **`36.23 GiB` resident** (`< 40 GiB`) but reaches a **`41.66 GiB` backward spike** (`1.66 GiB` over 40 GiB due to `~2.52 GB` of default `r=128` 3,072-expert `Y_prev` sketches—fitting 48/80 GB GPUs zero-offload natively, or 40 GB GPUs via `sketch_cols=64`).
 
-## Earlier WaveMuon v2 Baseline (NVIDIA A100-SXM4-80GB `bf16`, Paper Tables 5–6)
-
-All multi-seed standard deviations report unbiased sample SD (`ddof=1`). Full v1/v2 experiments (Exps A–D, including Tesla T4 8-optimizer pretraining and 13-run `Qwen2.5-0.5B` RLVR) are documented in [`paper/main.pdf`](paper/main.pdf).
-
-### 1. A100-80GB `bf16` Speed Scaling & 3-Seed 30M GPT Pretraining (Experiment C)
-
-| Optimizer (`A100-80GB bf16`) | A1 Clean (3s) Val Loss ↓ | A1 PPL ↓ | A2 Noisy (3s) Val Loss ↓ | A1 / A2 Mean Bulk Gate g₂ | 7B MLP (`4096×11008`, 4L) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| AdamW | `6.5612 ± 0.0122` | 707.1 | `7.2862 ± 0.0148` | — | — |
-| Muon (`NS5`) | `6.0733 ± 0.0099` | 434.1 | `7.1877 ± 0.0216` | `1.000 / 1.000` | **`80.99 ms` (`1.00×`)** |
-| WaveMuon v1 (`J=4`) | `6.1193 ± 0.0061` | 454.5 | `7.1862 ± 0.0287` | `0.683 / 0.855` | `166.18 ms` (`2.05×`) |
-| **WaveMuon v2** | `6.0856 ± 0.0108` | 439.5 | **`7.1727 ± 0.0280`** | **`0.895 / 0.694`** | `86.92 ms` (`1.07×`) |
-| **WaveMuon v2 + Per-Head** | **`6.0284 ± 0.0125`** | **415.1** | `7.1893 ± 0.0152` | `0.785 / 0.541` | — |
-
-### 2. Scaled 3-Seed `Qwen2.5-1.5B-Instruct` & 64-Expert `OLMoE-1B-7B` GRPO (Experiment D, 22 Runs)
-
-| Model | Optimizer | LR | Seeds | Peak Pass@1 ↑ | Final Pass@1 ↑ | KL₁₅ ↓ | Forgetting ΔNLL ↓ | 6-Layer Update RMS | Opt Latency (ms) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Qwen2.5-1.5B` | AdamW | `1.0e-5` | 3 | `71.61 ± 3.61%` | `71.35 ± 3.16%` | 0.0641 | `-0.0011 ± 0.0011` | `1.12e-6` | **43.3** |
-| `Qwen2.5-1.5B` | Muon (RMS ctrl) | `1.5e-5` | 3 | `72.66 ± 2.71%` | `72.66 ± 2.71%` | **0.0237** | `+0.0010 ± 0.0008` | `5.53e-7` | 332.7 |
-| `Qwen2.5-1.5B` | Muon (`NS5`) | `5.0e-5` | 3 | `69.27 ± 6.07%` | `53.39 ± 7.98%` | 0.1926 | `+0.0138 ± 0.0054` | `2.76e-6` | 332.8 |
-| `Qwen2.5-1.5B` | Pion (`2605.19`) | `5.0e-5` | 3 | **`75.00 ± 4.35%`** | **`75.00 ± 4.35%`** | 0.0496 | `+0.0087 ± 0.0042` | `1.73e-7` | 459.5 |
-| `Qwen2.5-1.5B` | **WaveMuon v2+PH** | `5.0e-5` | 3 | `73.70 ± 1.19%` | `72.66 ± 2.35%` | 0.0780 | **`-0.0023 ± 0.0024`** | `1.33e-6` | 614.5 |
-| `Qwen2.5-1.5B` | WaveMuon v1 (`J=4`) | `5.0e-5` | 1 | `74.22%` | `74.22%` | 0.0690 | `-0.0010` | `8.70e-7` | 801.5 |
-| `Qwen2.5-1.5B` | **WaveMuon v2** | `5.0e-5` | 1 | `70.31%` | `69.53%` | 0.0510 | `-0.0036` | `6.50e-7` | 448.0 |
-| `Qwen2.5-1.5B` | Muon (collapse) | `1.5e-4` | 1 | `62.50%` | `0.00%` | 0.6624 | `+0.0736` | `1.38e-5` | **332.9** |
-| `Qwen2.5-1.5B` | **WaveMuon v2+PH** | `1.5e-4` | 1 | `62.50%` | **`60.94%`** | **0.1685** | **`+0.0074`** | `2.42e-6` | 614.9 |
-| `OLMoE-1B-7B` | Muon (`NS5`) | `5.0e-5` | 1 | **20.31%** | **20.31%** | 0.3730 | **`-0.0125`** | `1.44e-6` | **1,949.5** |
-| `OLMoE-1B-7B` | **WaveMuon v2** | `5.0e-5` | 1 | 19.53% | 17.97% | **0.2084** | `-0.0072` | `5.00e-7` | 2,206.9 |
-| `OLMoE-1B-7B` | **WaveMuon v2+AS** | `5.0e-5` | 1 | 19.53% | 19.53% | 0.3801 | `-0.0112` | `1.04e-6` | 2,141.8 (`1.10×`, 16.0% skip) |
+Earlier **WaveMuon v3** and **v1/v2** full tables remain documented in [`paper/main_v3.pdf`](paper/main_v3.pdf) and [`paper/main.pdf`](paper/main.pdf).
 
 ---
 
@@ -149,39 +139,51 @@ All multi-seed standard deviations report unbiased sample SD (`ddof=1`). Full v1
 
 ```text
 wavemuon/
-├── pyproject.toml                       # PEP 621 installable package (`pip install -e .`, v3.0.0)
+├── pyproject.toml                       # PEP 621 installable package (`pip install -e .`, v4.1.0)
 ├── LICENSE                              # MIT License
 ├── examples/
-│   └── trl_grpo_wavemuon.py             # Drop-in Hugging Face TRL GRPOTrainer example
+│   └── trl_grpo_wavemuon.py             # Drop-in Hugging Face TRL GRPOTrainer example (WaveMuonV4 + int8)
 ├── lean/
 │   ├── lean-toolchain                   # Pinned toolchain: leanprover/lean4:v4.37.1
-│   └── WaveMuon.lean                    # 90 standalone Lean 4 theorems (0 sorry, 16 #print axioms)
+│   └── WaveMuon.lean                    # 114 standalone Lean 4 theorems (0 sorry, 23 #print axioms)
 ├── paper/
-│   ├── main_v3.tex                      # Complete WaveMuon v3 LaTeX manuscript (Theorems 1–8, Exps A–F)
-│   ├── main_v3.pdf                      # Compiled 23-page WaveMuon v3 paper
-│   ├── main.tex                         # Preserved v1/v2 LaTeX manuscript (Theorems 1–7, Exps A–D)
-│   ├── main.pdf                         # Preserved 22-page v1/v2 paper
+│   ├── main_v4.tex                      # Standalone WaveMuon v4/v4.1 LaTeX manuscript
+│   ├── main_v4.pdf                      # Compiled 18-page WaveMuon v4/v4.1 paper
+│   ├── main_v3.tex                      # Preserved WaveMuon v3 LaTeX manuscript
+│   ├── main_v3.pdf                      # Preserved 23-page WaveMuon v3 paper
+│   ├── main.tex                         # Preserved WaveMuon v1/v2 LaTeX manuscript
+│   ├── main.pdf                         # Preserved 22-page WaveMuon v1/v2 paper
 │   ├── references.bib                   # Complete verified bibliography
 │   ├── fig1..fig6.pdf                   # v1/v2 publication vector figures (Figs 1–6)
-│   └── fig7..fig9_v3_*.pdf              # v3 publication vector figures (Figs 7–9)
+│   ├── fig7..fig9_v3_*.pdf              # v3 publication vector figures (Figs 7–9)
+│   └── fig10..fig12_v4_*.pdf            # v4/v4.1 publication vector figures (Figs 10–12)
 ├── results/
-│   ├── cpu_multistep_results.json       # Controlled river-valley, regime-shift, noisy MLP benchmarks
+│   ├── cpu_multistep_results.json       # v1 controlled river-valley, regime-shift, noisy MLP benchmarks
 │   ├── exp_a_pretrain_results.json      # Tesla T4 30M GPT pretraining (8 optimizers)
 │   ├── exp_b_rlvr_results.json          # Tesla T4 Qwen2.5-0.5B RLVR/GRPO (13 runs)
 │   ├── exp_v2_pretrain_results.json     # A100-80GB v2 7B speed & 3-seed pretraining ablations
-│   ├── exp_v2_rlvr_results.json         # A100-80GB v2 3-seed Qwen2.5-1.5B + 64-expert OLMoE-1B-7B (22 runs)
+│   ├── exp_v2_rlvr_results.json         # A100-80GB v2 3-seed Qwen2.5-1.5B + OLMoE-1B-7B (22 runs)
 │   ├── v3_cpu_ablation_results.json     # WaveMuon v3 CPU ablation suite (Tests 1–5)
-│   └── exp_v3_gpu_results.json          # A100-40GB v3 Tracks A–D (speed, unconfounded 30M/MoE, 1.5B, OLMoE)
+│   ├── exp_v3_gpu_results.json          # A100-40GB v3 Tracks A–D benchmarks
+│   ├── v4_cpu_ablation_results.json     # WaveMuon v4 CPU stress diagnostics (Tests T1–T5)
+│   ├── exp_v4_gpu_results.json          # NVIDIA L4 24GB v4.0 Tracks A–C benchmarks
+│   ├── exp_v41_gpu_results.json         # NVIDIA A100-40GB v4.1 Tracks A–C benchmarks
+│   └── exp_v41_final_a100_results.json  # A100-80GB 60-step AdamW baseline + 6.9B OLMoE native GPU int8
 └── src/
-    ├── wavemuon.py                      # WaveMuon v3 (`WaveMuonV3.from_model`), v2, v1 & all baselines
-    ├── verify_all.py                    # 40-check audit suite (35 core NumPy + 5 PyTorch integration checks)
-    ├── bench_v2_speed.py                # Reproducible 7B-scale bf16 optimizer latency microbenchmark
+    ├── wavemuon.py                      # WaveMuon v4.1 (`WaveMuonV4.from_model`), v3, v2, v1 & baselines
+    ├── verify_all.py                    # 57-check deterministic audit suite (57/57 PASS)
+    ├── bench_v2_speed.py                # 7B-scale bf16 optimizer latency microbenchmark
     ├── bench_v3_cpu.py                  # WaveMuon v3 CPU ablation benchmark (Tests 1–5)
+    ├── bench_v4_cpu.py                  # WaveMuon v4 CPU stress diagnostics (Tests T1–T5)
     ├── exp_pretrain_gpt.py              # Experiment A: 8-optimizer 30M GPT pretraining
     ├── exp_rlvr_grpo.py                 # Experiment B: Qwen2.5-0.5B-Instruct GRPO/RLVR
     ├── exp_v2_pretrain_ablation.py      # Experiment C: A100 3-seed pretraining & MoE ablation
     ├── exp_v2_rlvr_scale.py             # Experiment D: 3-seed Qwen2.5-1.5B & OLMoE-1B-7B GRPO
-    ├── exp_v3_gpu_eval.py               # v3 Phase 3 A100 Tracks A–D GPU benchmark suite
+    ├── exp_v3_gpu_eval.py               # v3 A100 Tracks A–D GPU benchmark suite
+    ├── exp_v4_gpu_eval.py               # v4.0 L4/A100 Tracks A–C GPU benchmark suite
+    ├── exp_v41_gpu_eval.py              # v4.1 A100 Tracks A–C GPU benchmark suite
+    ├── exp_v41_final_a100.py            # Final A100 60-step AdamW + 6.9B OLMoE native GPU int8 suite
+    ├── generate_v4_figures.py           # Reproducible WaveMuon v4/v4.1 figure script (Figs 10–12)
     ├── generate_v3_figures.py           # Reproducible WaveMuon v3 figure script (Figs 7–9)
     └── generate_*_figure.py             # Reproducible v1/v2 figure scripts (Figs 1–6)
 ```
@@ -191,33 +193,25 @@ wavemuon/
 ## Quickstart & Reproduction
 
 ```bash
-# 1. Install WaveMuon v3 locally
+# 1. Install WaveMuon v4.1 locally
 pip install -e .
 
-# 2. Run the deterministic verification suite (35 core checks + 5 PyTorch checks = 40/40)
+# 2. Run the deterministic verification suite (57/57 PASS on CPU)
 python src/verify_all.py
 
-# 3. Verify all 90 standalone Lean 4 theorems (Lean 4.37.1, zero external libraries)
+# 3. Verify all 114 standalone Lean 4 theorems (Lean 4.37.1, zero external libraries)
 lean lean/WaveMuon.lean
 
-# 4. Run WaveMuon v3 CPU ablations
-python src/bench_v3_cpu.py
+# 4. Run WaveMuon v4 CPU stress diagnostics (Tests T1–T5)
+python src/bench_v4_cpu.py
 
-# 5. Regenerate all publication figures (v1/v2 Figs 1–6 + v3 Figs 7–9) from saved results
-python src/generate_theory_figures.py
-python src/generate_cpu_benchmark_figure.py
-python src/generate_exp_a_figure.py
-python src/generate_exp_b_figure.py
-python src/generate_v2_pretrain_figure.py
-python src/generate_v2_rlvr_figure.py
-python src/generate_v3_figures.py
+# 5. Regenerate all v4/v4.1 publication vector figures (Figs 10–12) from saved results
+python src/generate_v4_figures.py
 
-# 6. Run WaveMuon with Hugging Face TRL GRPOTrainer (requires CUDA GPU)
-python examples/trl_grpo_wavemuon.py --model Qwen/Qwen2.5-1.5B-Instruct --lr 5e-5
+# 6. Run WaveMuon v4.1 with Hugging Face TRL GRPOTrainer (requires CUDA GPU)
+python examples/trl_grpo_wavemuon.py --model Qwen/Qwen2.5-1.5B-Instruct --lr 5e-5 --mom_int8
 
-# 7. Reproduce v2/v3 GPU benchmarks (A100-class GPU recommended)
-python src/bench_v2_speed.py
-python src/exp_v2_pretrain_ablation.py
-python src/exp_v2_rlvr_scale.py --steps 30
-python src/exp_v3_gpu_eval.py --tracks ABCD --out results/exp_v3_gpu_results.json
+# 7. Reproduce v4.1 A100 GPU benchmarks (Tracks A–C + 60-step AdamW & 6.9B OLMoE int8)
+python src/exp_v41_gpu_eval.py --tracks ABC --out results/exp_v41_gpu_results.json
+python src/exp_v41_final_a100.py --tracks 12 --out results/exp_v41_final_a100_results.json
 ```

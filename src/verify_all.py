@@ -612,6 +612,364 @@ def main():
     except ImportError:
         print("\n[Note] PyTorch not installed in this Python env; skipped Section 6B PyTorch integration checks.")
 
+    # =========================================================================
+    # SECTION 7: WAVEMUON V4 UPGRADES (THEOREMS M–P: CORR-EB, BLOCK-FOLD,
+    #            ENERGY-BALANCE, ANTI-INVERSION, OVERSHOOT BRAKE, PH-CAP, INT8)
+    # =========================================================================
+    print("\n=== SECTION 7: WAVEMUON V4 UPGRADES (THEOREMS M-P, PURE NUMPY) ===")
+
+    # 7.1 Correlation-Exact Hierarchical EB (Theorem M) under rho=1.0 shared minibatch shocks
+    G_h = 12
+    T_corr = 400
+    true_mu_h = np.linspace(-2.0, 2.0, G_h)  # genuine per-head heterogeneity
+    shared_shocks = rng.normal(0.0, 5.0, size=(T_corr, 1))
+    indep_noise = rng.normal(0.0, 0.5, size=(T_corr, G_h))
+    obs_h = true_mu_h[None, :] + shared_shocks + indep_noise  # strongly correlated across heads!
+    v_unit = 0.5 * np.mean(np.diff(obs_h, axis=0) ** 2, axis=0)
+    b_pool_series = obs_h.mean(axis=1)
+    v_pool_direct = 0.5 * float(np.mean(np.diff(b_pool_series) ** 2))
+    v_mean = float(np.mean(v_unit))
+    v_pool_v3 = v_mean / G_h
+    true_pool_var = 5.0 ** 2 + (0.5 ** 2) / G_h  # = 25.0208
+    # Under v3, noise_between = v_mean (~25.25) washes out Var(true_mu_h) (~1.57)!
+    # Under v4, noise_between = (G/(G-1))*(v_mean - v_pool_direct) (~0.25) preserves true head specialization!
+    v_between_true = float(np.var(true_mu_h, ddof=1))
+    noise_between_v4 = (G_h / (G_h - 1.0)) * max(0.0, v_mean - v_pool_direct)
+    check("v4 Correlation-Exact EB (Thm M) recovers pooled var under rho~1 & preserves head heterogeneity",
+          abs(v_pool_direct - true_pool_var) / true_pool_var < 0.20
+          and v_pool_v3 < 0.15 * true_pool_var
+          and noise_between_v4 < 0.5 * v_between_true,
+          f"v_pool_v4={v_pool_direct:.2f} vs true={true_pool_var:.2f} (v3={v_pool_v3:.2f}), noise_bet_v4={noise_between_v4:.3f} < true_var={v_between_true:.3f}")
+
+    # 7.2 Signed Block-Folded Sketch (Theorem P) on prime D=1009: unbiased + ZERO localized-spike variance
+    D_bf = 1009
+    r_bf = 64
+    K_bf = (D_bf + r_bf - 1) // r_bf  # 16
+    pad_bf = K_bf * r_bf - D_bf       # 15
+    A_bf = rng.standard_normal((16, D_bf))
+    B_bf = rng.standard_normal((16, D_bf))
+    exact_bf = float(np.sum(A_bf * B_bf))
+    A_pad = np.pad(A_bf, ((0, 0), (0, pad_bf))).reshape(16, K_bf, r_bf)
+    B_pad = np.pad(B_bf, ((0, 0), (0, pad_bf))).reshape(16, K_bf, r_bf)
+    n_bf_trials = 4000
+    sigs = rng.choice([-1.0, 1.0], size=(n_bf_trials, K_bf))
+    Ya = np.einsum("tk,mkr->tmr", sigs, A_pad)
+    Yb = np.einsum("tk,mkr->tmr", sigs, B_pad)
+    dots_bf = np.sum(Ya * Yb, axis=(1, 2))
+    mean_bf = float(np.mean(dots_bf))
+    se_bf = float(np.std(dots_bf, ddof=1) / math.sqrt(n_bf_trials))
+    # Localized single-tile spike (only cols 128..191 nonzero = tile 2!)
+    A_loc = np.zeros_like(A_pad); A_loc[:, 2, :] = rng.standard_normal((16, r_bf))
+    B_loc = np.zeros_like(B_pad); B_loc[:, 2, :] = rng.standard_normal((16, r_bf))
+    exact_loc = float(np.sum(A_loc * B_loc))
+    dots_loc = np.sum(np.einsum("tk,mkr->tmr", sigs[:200], A_loc) * np.einsum("tk,mkr->tmr", sigs[:200], B_loc), axis=(1, 2))
+    max_loc_err = float(np.max(np.abs(dots_loc - exact_loc)))
+    check("v4 Signed Block-Folded Sketch (Thm P): unbiased on prime D=1009 & EXACT 0 variance on 1-tile spike",
+          abs(mean_bf - exact_bf) < 3.5 * se_bf and max_loc_err < 1e-11,
+          f"mean={mean_bf:.2f}+/-{se_bf:.2f} vs exact={exact_bf:.2f}, max_loc_err={max_loc_err:.2e}")
+
+    # 7.3 Bounded Energy-Balanced Shrinkage + Anti-Inversion Spike Floor (Theorem N)
+    z_mc = rng.standard_normal(200_000)
+    z2_mc = np.maximum(0.0, z_mc * z_mc - 1.0)
+    # Typical clean-pretraining band energies E = [1.5, 8.0, 120.0] -> c0_eff = [0.35, 0.43, 1.67]
+    E_typ = np.array([1.5, 8.0, 120.0])
+    c0_typ = np.clip(np.sqrt(E_typ / E_typ.mean()), 0.35, 3.0)
+    g_bulk_noise = np.where(z_mc > 0.0, z2_mc / (z2_mc + c0_typ[2]), 0.0)
+    p0_bulk = float(np.mean(g_bulk_noise == 0.0))
+    eg_bulk = float(np.mean(g_bulk_noise))
+    # Anti-inversion check: clean EoS (g_raw=[0.12, 0.17, 0.90] -> g_v4=[0.45, 0.45, 0.90]) & RLVR (g2=0 -> untouched)
+    g_eos = np.array([0.12, 0.17, 0.90])
+    g_eos_v4 = np.array([max(g_eos[0], 0.5 * g_eos[2]), max(g_eos[1], 0.5 * g_eos[2]), g_eos[2]])
+    g_rlvr = np.array([0.85, 0.30, 0.0])
+    g_rlvr_v4 = np.array([max(g_rlvr[0], 0.5 * g_rlvr[2]), max(g_rlvr[1], 0.5 * g_rlvr[2]), g_rlvr[2]])
+    check("v4 Energy-Balanced Shrinkage & Anti-Inversion Floor (Thm N): 84.1% zero, lower bulk leak, no inversion",
+          abs(p0_bulk - 0.8413) < 0.005 and eg_bulk < 0.060
+          and abs(g_eos_v4[0] - 0.45) < 1e-12 and np.allclose(g_rlvr_v4, g_rlvr),
+          f"P(0)={p0_bulk*100:.2f}%, E[g_bulk]={eg_bulk:.4f} (<v3 0.075), g_eos_v4={g_eos_v4.tolist()}")
+
+    # 7.4 Lag-1 Overshoot Brake (Theorem O)
+    b_pos = np.ones(50)
+    r_pos = float(np.mean(b_pos[1:] * b_pos[:-1]))
+    s_pos = float(np.mean(0.5 * (b_pos[1:] ** 2 + b_pos[:-1] ** 2)))
+    brake_pos = 1.0 + min(0.0, r_pos / s_pos)
+    b_osc = np.array([(-1.0) ** t for t in range(50)])
+    r_osc = float(np.mean(b_osc[1:] * b_osc[:-1]))
+    s_osc = float(np.mean(0.5 * (b_osc[1:] ** 2 + b_osc[:-1] ** 2)))
+    brake_osc = 1.0 + min(0.0, r_osc / s_osc)
+    check("v4 Lag-1 Overshoot Brake (Thm O): brake=1.0 on smooth descent & brake=0.0 on period-2 oscillation",
+          abs(brake_pos - 1.0) < 1e-12 and abs(brake_osc - 0.0) < 1e-12,
+          f"brake_pos={brake_pos:.4f}, brake_osc={brake_osc:.4f}")
+
+    # 7.5 Sketch-Based Redistribution Norm accuracy (Theorem P)
+    M_sn = rng.standard_normal((128, 1024))
+    U_sn, s_sn, Vt_sn = np.linalg.svd(M_sn, full_matrices=False)
+    s_sn = s_sn / (1.005 * np.max(s_sn))
+    F0_sn = (U_sn * (2 * s_sn ** 3 - s_sn ** 5)) @ Vt_sn
+    F1_sn = (U_sn * s_sn) @ Vt_sn
+    s5 = s_sn.copy()
+    for _ in range(5):
+        s5 = p_opt(s5)
+    F2_sn = (U_sn * s5) @ Vt_sn
+    Delta_sn = (0.9 - 0.5) * F0_sn + (0.5 - 0.2) * F1_sn + 0.2 * F2_sn
+    rf_exact = float(np.linalg.norm(Delta_sn) / np.linalg.norm(F2_sn))
+    r_sn = 64; K_sn = 1024 // r_sn
+    D_tiles = Delta_sn.reshape(128, K_sn, r_sn)
+    F2_tiles = F2_sn.reshape(128, K_sn, r_sn)
+    sigs_sn = rng.choice([-1.0, 1.0], size=(200, K_sn))
+    YD_sn = np.einsum("tk,mkr->tmr", sigs_sn, D_tiles)
+    YF2_sn = np.einsum("tk,mkr->tmr", sigs_sn, F2_tiles)
+    rf_ests = np.linalg.norm(YD_sn, axis=(1, 2)) / np.linalg.norm(YF2_sn, axis=(1, 2))
+    rel_bias_sn = abs(float(np.mean(rf_ests)) - rf_exact) / rf_exact
+    rel_std_sn = float(np.std(rf_ests, ddof=1)) / rf_exact
+    check("v4 Sketch-Based Redistribution Norm (Thm P): relative bias < 1% & std < 3% without full HBM norm",
+          rel_bias_sn < 0.01 and rel_std_sn < 0.03,
+          f"exact={rf_exact:.4f}, mean={np.mean(rf_ests):.4f} (bias={rel_bias_sn*100:.2f}%, std={rel_std_sn*100:.2f}%)")
+
+    # 7B: PyTorch CPU integration checks for WaveMuon v4
+    try:
+        import os
+        import random as py_random
+        import sys
+        import torch
+        import torch.nn as nn
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from wavemuon import WaveMuonV3, WaveMuonV4, adaptive_sketch_width
+
+        print("\n=== SECTION 7B: WAVEMUON V4 PYTORCH KERNEL, 2D/3D MOE, PH-CAP & INT8 CHECKS (CPU) ===")
+
+        # 7B.1 Signed Block-Folded Sketch (opt-in Theorem P mode) on BOTH wide (axis=2) & tall (axis=1) prime matrices
+        opt_bf = WaveMuonV4([{"params": [torch.nn.Parameter(torch.zeros(16, 16))]}], sketch_mode="block_fold", bf16=False)
+        for ax, shape_p in [(2, (1, 16, 1009)), (1, (1, 1009, 16))]:
+            g_loc = torch.Generator().manual_seed(42 + ax)
+            A_t = torch.zeros(shape_p)
+            B_t = torch.zeros(shape_p)
+            if ax == 2:
+                A_t[:, :, 64:128] = torch.randn(1, 16, 64, generator=g_loc)
+                B_t[:, :, 64:128] = torch.randn(1, 16, 64, generator=g_loc)
+            else:
+                A_t[:, 64:128, :] = torch.randn(1, 64, 16, generator=g_loc)
+                B_t[:, 64:128, :] = torch.randn(1, 64, 16, generator=g_loc)
+            ex_t = float((A_t * B_t).sum().item())
+            max_e_t = 0.0
+            for tr in range(20):
+                py_random.seed(500 + tr)
+                so, sc = opt_bf._make_sketch_index_or_matrix(1009, A_t.device, torch.float32, {})
+                Ya_t = opt_bf._sketch_project(A_t, ax, so, torch.float32)
+                Yb_t = opt_bf._sketch_project(B_t, ax, so, torch.float32)
+                max_e_t = max(max_e_t, abs(float((Ya_t * Yb_t).sum().item()) * sc - ex_t))
+            check(f"v4 PyTorch Block-Fold sketch (axis={ax}, prime D=1009): exact 0 error on 1-tile spike",
+                  max_e_t < 1e-4, f"max_err={max_e_t:.2e}")
+
+        # 7B.2 Dense + Per-Head (QKV pool_groups=3 + MLP) v4 chunked bucketing exact equivalence
+        def make_v4_layers(seed: int):
+            g = torch.Generator().manual_seed(seed)
+            qkv = [torch.nn.Parameter(torch.randn(192, 64, generator=g)) for _ in range(4)]
+            mlp = [torch.nn.Parameter(torch.randn(64, 256, generator=g)) for _ in range(4)]
+            return qkv, mlp
+
+        qkv4_a, mlp4_a = make_v4_layers(177)
+        qkv4_b, mlp4_b = make_v4_layers(177)
+        opt4_unb = WaveMuonV4([
+            {"params": qkv4_a, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3, "is_expert": False},
+            {"params": mlp4_a, "use_matrix": True, "num_heads": 1, "split_dim": 0, "pool_groups": 1, "is_expert": False},
+        ], lr=1e-2, bf16=False, bucket_max_mb=0.0)
+        opt4_bkt = WaveMuonV4([
+            {"params": qkv4_b, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3, "is_expert": False},
+            {"params": mlp4_b, "use_matrix": True, "num_heads": 1, "split_dim": 0, "pool_groups": 1, "is_expert": False},
+        ], lr=1e-2, bf16=False, bucket_max_mb=256.0)
+        g_g4 = torch.Generator().manual_seed(188)
+        for st_i in range(6):
+            gq = [torch.randn(192, 64, generator=g_g4) for _ in range(4)]
+            gm = [torch.randn(64, 256, generator=g_g4) for _ in range(4)]
+            for p, gr in zip(qkv4_a, gq): p.grad = gr.clone()
+            for p, gr in zip(mlp4_a, gm): p.grad = gr.clone()
+            for p, gr in zip(qkv4_b, gq): p.grad = gr.clone()
+            for p, gr in zip(mlp4_b, gm): p.grad = gr.clone()
+            py_random.seed(2000 + st_i); opt4_unb.step()
+            py_random.seed(2000 + st_i); opt4_bkt.step()
+        max_v4_diff = max(
+            max(float((pa - pb).abs().max().item()) for pa, pb in zip(qkv4_a, qkv4_b)),
+            max(float((pa - pb).abs().max().item()) for pa, pb in zip(mlp4_a, mlp4_b)),
+        )
+        check("v4 dense + Per-Head chunked bucketing matches unbucketed execution identically (< 1e-5)",
+              max_v4_diff < 1e-5, f"max_abs_diff={max_v4_diff:.2e}")
+
+        # 7B.3 Active 2D Expert Cross-Layer Bucketing exact equivalence (staggered routing + gap + Auto-Sleep!)
+        g_e = torch.Generator().manual_seed(303)
+        exp_a = [torch.nn.Parameter(torch.randn(16, 128, generator=g_e)) for _ in range(8)]
+        exp_b = [torch.nn.Parameter(p.detach().clone()) for p in exp_a]
+        opt_e_unb = WaveMuonV4([{"params": exp_a, "use_matrix": True, "is_expert": True}], lr=1e-2, bf16=False, bucket_max_mb=0.0, sleep_patience=2)
+        opt_e_bkt = WaveMuonV4([{"params": exp_b, "use_matrix": True, "is_expert": True}], lr=1e-2, bf16=False, bucket_max_mb=256.0, sleep_patience=2)
+        g_eg = torch.Generator().manual_seed(304)
+        for st_i in range(10):
+            # Staggered routing so experts have different last_active_steps & different sketch_objs (exercises all_prev_fold!)
+            routed = [0, 1, 2, 3] if (st_i % 2 == 0) else [0, 2, 4, 5, 6]
+            for ei in range(8):
+                if ei in routed:
+                    gr = torch.randn(16, 128, generator=g_eg)
+                    exp_a[ei].grad = gr.clone()
+                    exp_b[ei].grad = gr.clone()
+                else:
+                    exp_a[ei].grad = None
+                    exp_b[ei].grad = None
+            py_random.seed(3000 + st_i); opt_e_unb.step()
+            py_random.seed(3000 + st_i); opt_e_bkt.step()
+        max_exp_diff = max(float((pa - pb).abs().max().item()) for pa, pb in zip(exp_a, exp_b))
+        s_unb = opt_e_unb.get_gate_summary()
+        s_bkt = opt_e_bkt.get_gate_summary()
+        check("v4 Active 2D Expert Cross-Layer Bucketing matches unbucketed (< 1e-5) & identical skip counts",
+              max_exp_diff < 1e-5
+              and opt_e_unb.moe_stats == opt_e_bkt.moe_stats,
+              f"max_diff={max_exp_diff:.2e}, skips_unb={opt_e_unb.moe_stats['sleep_skips']}, skips_bkt={opt_e_bkt.moe_stats['sleep_skips']}")
+
+        # 7B.4 Zero-Sync 3D MoE Persistent Probing + Gap-Aware Decay (default Stratified Gather AND opt-in Block-Fold)
+        W_moe4 = torch.nn.Parameter(torch.randn(16, 16, 128))
+        opt_moe4 = WaveMuonV4([{"params": [W_moe4], "use_matrix": True, "is_expert": True}], lr=1e-2, bf16=False)
+        W_moe4f = torch.nn.Parameter(W_moe4.detach().clone())
+        opt_moe4f = WaveMuonV4([{"params": [W_moe4f], "use_matrix": True, "is_expert": True}], lr=1e-2, sketch_mode="block_fold", bf16=False)
+        for st_i in range(9):
+            G_m4 = torch.zeros_like(W_moe4)
+            # Route expert 0 ONLY on steps 0, 4, 8 (gap = 4, never consecutive!)
+            act_e = [0, 1] if (st_i % 4 == 0) else [2, 3]
+            for ei in act_e:
+                G_m4[ei] = torch.randn(16, 128)
+            W_moe4.grad = G_m4.clone(); opt_moe4.step()
+            W_moe4f.grad = G_m4.clone(); opt_moe4f.step()
+        pc4_e0 = int(opt_moe4.state[W_moe4]["probe_count"][0].item())
+        last4_e0 = int(opt_moe4.state[W_moe4]["last_active_step_t"][0].item())
+        pc4f_e0 = int(opt_moe4f.state[W_moe4f]["probe_count"][0].item())
+        _ = opt_moe4.get_gate_summary(); _ = opt_moe4f.get_gate_summary()
+        check("v4 Zero-Sync 3D MoE (Stratified Gather + Block-Fold) probes gap=4 visits (pc=2) & flushes GPU skips",
+              pc4_e0 == 2 and pc4f_e0 == 2 and last4_e0 == 9
+              and opt_moe4.moe_stats["zero_grad_skips"] == 9 * 14
+              and "expert_class_idx" in opt_moe4.state[W_moe4]
+              and "expert_signs" in opt_moe4f.state[W_moe4f],
+              f"pc_strat={pc4_e0}, pc_fold={pc4f_e0}, last0={last4_e0}, zero_skips={opt_moe4.moe_stats['zero_grad_skips']}")
+
+        # 7B.5 Per-Head Trust-Region Spectral Cap (Theorem O): caps rank-1 sqrt(H) inflation, preserves full-rank
+        u_r1 = torch.randn(512, 1); v_r1 = torch.randn(1, 512)
+        G_r1 = u_r1 @ v_r1  # exact rank-1 coherent GRPO shock across all 16 heads!
+        W_ph3 = torch.nn.Parameter(torch.zeros(512, 512))
+        W_ph4 = torch.nn.Parameter(torch.zeros(512, 512))
+        opt_ph3 = WaveMuonV3([{"params": [W_ph3], "use_matrix": True, "num_heads": 16, "split_dim": 0}], lr=1.0, weight_decay=0.0, bf16=False, rms_scale="none")
+        opt_ph4 = WaveMuonV4([{"params": [W_ph4], "use_matrix": True, "num_heads": 16, "split_dim": 0}], lr=1.0, weight_decay=0.0, bf16=False, rms_scale="none")
+        W_ph3.grad = G_r1.clone(); opt_ph3.step()
+        W_ph4.grad = G_r1.clone(); opt_ph4.step()
+        op_ph3 = float(torch.linalg.matrix_norm(W_ph3.detach(), ord=2).item())
+        op_ph4 = float(torch.linalg.matrix_norm(W_ph4.detach(), ord=2).item())
+        # Full-rank orthogonal test: cap should NOT alter a unit-norm orthogonal matrix!
+        Q_full, _ = torch.linalg.qr(torch.randn(256, 256))
+        F0_orth = Q_full.view(8, 32, 256).clone()
+        F0_orth_ref = F0_orth.clone()
+        opt_ph4._apply_ph_rms_cap(F0_orth, 1, 8, (256, 256), 8, 0, 1)
+        orth_diff = float((F0_orth - F0_orth_ref).abs().max().item())
+        check("v4 Per-Head Trust-Region Cap (Thm O): caps rank-1 4.0x inflation to <=1.26, leaves full-rank untouched",
+              op_ph3 > 3.5 and op_ph4 <= 1.26 and orth_diff < 1e-6,
+              f"v3_op={op_ph3:.3f} (~sqrt(16)=4.0), v4_op={op_ph4:.3f} (<=1.25), orth_diff={orth_diff:.2e}")
+
+        # 7B.6 High-Pass Warm-Start + Immediate Step-2 Negative Damping
+        W_ws = torch.nn.Parameter(torch.zeros(32, 64))
+        opt_ws = WaveMuonV4([{"params": [W_ws], "use_matrix": True}], lr=1e-2, bf16=False)
+        G_ws = torch.randn(32, 64)
+        W_ws.grad = G_ws.clone(); opt_ws.step()
+        g_step1 = opt_ws.state[W_ws]["g"][0].tolist()
+        W_ws.grad = -G_ws.clone(); opt_ws.step()
+        g_step2 = opt_ws.state[W_ws]["g"][0].tolist()
+        check("v4 High-Pass Warm-Start: step-1=[1.0, 0.50, 0.25] & step-2 opposing grad immediately damps to [0,0,0]",
+              all(abs(a - b) < 1e-6 for a, b in zip(g_step1, [1.0, 0.50, 0.25]))
+              and max(g_step2) < 1e-6,
+              f"g_step1={[round(x, 2) for x in g_step1]}, g_step2={[round(x, 2) for x in g_step2]}")
+
+        # 7B.7 Native Blockwise int8 Momentum (~3.9x VRAM reduction, cosine > 0.9999 vs fp32)
+        g_i8 = torch.Generator().manual_seed(707)
+        W_f32 = torch.nn.Parameter(torch.randn(64, 256, generator=g_i8))
+        W_i8 = torch.nn.Parameter(W_f32.detach().clone())
+        opt_f32 = WaveMuonV4([{"params": [W_f32], "use_matrix": True}], lr=1e-2, bf16=False, mom_int8=False)
+        opt_i8 = WaveMuonV4([{"params": [W_i8], "use_matrix": True}], lr=1e-2, bf16=False, mom_int8=True)
+        for st_i in range(10):
+            gr = torch.randn(64, 256, generator=g_i8)
+            W_f32.grad = gr.clone(); W_i8.grad = gr.clone()
+            py_random.seed(4000 + st_i); opt_f32.step()
+            py_random.seed(4000 + st_i); opt_i8.step()
+        d_f32 = W_f32.detach().flatten(); d_i8 = W_i8.detach().flatten()
+        cos_i8 = float(torch.nn.functional.cosine_similarity(d_f32.unsqueeze(0), d_i8.unsqueeze(0)).item())
+        m_st = opt_i8.state[W_i8]["M"]
+        bytes_per_param = (m_st["q"].numel() * m_st["q"].element_size() + m_st["scale"].numel() * m_st["scale"].element_size()) / W_i8.numel()
+        check("v4 Native Blockwise int8 Momentum: ~1.03 bytes/param (~3.9x savings) & cosine > 0.9999 vs fp32",
+              bytes_per_param < 1.05 and cos_i8 > 0.9999,
+              f"bytes/param={bytes_per_param:.3f} (vs 4.0), cos_sim={cos_i8:.6f}")
+
+        # 7B.8 WaveMuonV4.from_model drop-in factory end-to-end smoke test
+        class _MiniMoEBlock(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.q_proj = nn.Linear(64, 64, bias=False)
+                self.k_proj = nn.Linear(64, 32, bias=False)
+                self.v_proj = nn.Linear(64, 32, bias=False)
+                self.o_proj = nn.Linear(64, 64, bias=False)
+                self.experts = nn.ModuleList([nn.Linear(64, 128, bias=False) for _ in range(4)])
+                self.norm = nn.LayerNorm(64)
+                self.config = type("Cfg", (), {"num_attention_heads": 4, "num_key_value_heads": 2})()
+
+            def forward(self, x):
+                h = self.norm(x)
+                y = self.o_proj(self.q_proj(h)) + self.k_proj(h).repeat(1, 2) + self.v_proj(h).repeat(1, 2)
+                e_out = self.experts[0](y) + self.experts[1](y)
+                return e_out.pow(2).mean()
+
+        mini_m = _MiniMoEBlock()
+        opt_fm = WaveMuonV4.from_model(mini_m, lr=1e-2, per_head=True, per_expert=True, bf16=False, mom_int8=True)
+        for _ in range(4):
+            opt_fm.zero_grad(set_to_none=True)
+            loss_fm = mini_m(torch.randn(8, 64))
+            loss_fm.backward()
+            opt_fm.step()
+        all_finite = all(torch.isfinite(p).all().item() for p in mini_m.parameters())
+        fm_sum = opt_fm.get_gate_summary()
+        check("WaveMuonV4.from_model drop-in factory (GQA Per-Head + 2D MoE + int8 mom) runs cleanly",
+              all_finite and fm_sum.get("moe_zero_grad_skip_rate", 0.0) == 0.5,
+              f"finite={all_finite}, zero_grad_skip_rate={fm_sum.get('moe_zero_grad_skip_rate', 0.0):.2f}")
+
+        # 7B.9 v4.1 Divisor-snapped zero-copy stratified "view" on standard Transformer widths (1536, 4096, 8960, 11008)
+        opt_sv = WaveMuonV4([{"params": [torch.nn.Parameter(torch.zeros(16, 16))]}], bf16=False)
+        all_views = True
+        view_desc = []
+        for dim_t in (1536, 4096, 8960, 11008):
+            r_t = adaptive_sketch_width(dim_t)
+            tbl_t, K_t = opt_sv._get_stratified_table(dim_t, r_t, torch.device("cpu"))
+            is_v = (tbl_t is not None) and (tbl_t[0][0] == "view")
+            all_views = all_views and is_v
+            view_desc.append(f"{dim_t}:K={K_t}({'view' if is_v else 'idx'})")
+        # Verify exact unbiasedness across all K residue classes on D=8960
+        A8 = torch.randn(1, 8, 8960); B8 = torch.randn(1, 8, 8960)
+        ex8 = float((A8 * B8).sum().item())
+        tbl8, K8 = opt_sv._get_stratified_table(8960, adaptive_sketch_width(8960), torch.device("cpu"))
+        est8 = sum(float((opt_sv._sketch_project(A8, 2, s_o, torch.float32) * opt_sv._sketch_project(B8, 2, s_o, torch.float32)).sum().item()) * K8 for s_o in tbl8) / K8
+        err8 = abs(est8 - ex8) / max(abs(ex8), 1.0)
+        check("v4.1 Divisor-snapped stratified zero-copy 'view' on 1536/4096/8960/11008 & exact unbiasedness",
+              all_views and err8 < 1e-5,
+              f"{', '.join(view_desc)}, rel_err_8960={err8:.2e}")
+
+        # 7B.10 v4.1 Sign-respecting anti-inversion floor: strictly 0 when bm<=0, >= rho*g2 when bm>0
+        opt_sf = WaveMuonV4([{"params": [torch.nn.Parameter(torch.zeros(16, 16))]}], anti_inv_floor=0.25, bf16=False)
+        bm_s = torch.tensor([[-0.5, 0.01, 5.0], [0.01, -0.2, 5.0]])
+        se2_s = torch.tensor([[1.0, 1.0, 0.1], [1.0, 1.0, 0.1]])
+        g_sf = opt_sf._compute_gates_from_stats(bm_s, se2_s)
+        check("v4.1 Sign-respecting anti-inversion floor: exact 0 on bm<=0, >= rho*g2 on bm>0",
+              float(g_sf[0, 0]) == 0.0 and float(g_sf[1, 1]) == 0.0
+              and float(g_sf[0, 1]) >= 0.25 * float(g_sf[0, 2]) - 1e-6
+              and float(g_sf[1, 0]) >= 0.25 * float(g_sf[1, 2]) - 1e-6,
+              f"row0={[round(x, 3) for x in g_sf[0].tolist()]}, row1={[round(x, 3) for x in g_sf[1].tolist()]}")
+
+        # 7B.11 v4.1 Vectorized zero-copy bucket state stays live in state[p] & preserves exact pre-mult boost
+        bkt_rec = opt4_bkt._bucket_states[tuple(id(p) for p in qkv4_b)]
+        live_ptrs = all(opt4_bkt.state[p]["g"].data_ptr() == bkt_rec["g"][i].data_ptr() for i, p in enumerate(qkv4_b))
+        check("v4.1 Zero-copy contiguous bucket state views stay live in optimizer.state[p]",
+              live_ptrs and bkt_rec["Y_prev_cat"] is not None,
+              f"live_views={live_ptrs}, Y_prev_cat_shape={tuple(bkt_rec['Y_prev_cat'].shape)}")
+    except ImportError:
+        print("\n[Note] PyTorch not installed in this Python env; skipped Section 7B PyTorch v4 checks.")
+
     print(f"\nSUMMARY: {PASS} PASSED, {FAIL} FAILED")
     if FAIL > 0:
         raise SystemExit(1)

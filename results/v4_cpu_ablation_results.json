@@ -1,0 +1,367 @@
+{
+  "T1_clean_eos": {
+    "muon": {
+      "total_loss": {
+        "mean": 1.997907,
+        "sd": 0.02109
+      },
+      "spike_loss": {
+        "mean": 0.697255,
+        "sd": 0.004974
+      },
+      "bulk_loss": {
+        "mean": 1.300652,
+        "sd": 0.016148
+      },
+      "g0_mean": null,
+      "g2_mean": null,
+      "g0_over_g2": null
+    },
+    "v2": {
+      "total_loss": {
+        "mean": 1.259898,
+        "sd": 0.012655
+      },
+      "spike_loss": {
+        "mean": 0.007984,
+        "sd": 0.000485
+      },
+      "bulk_loss": {
+        "mean": 1.251915,
+        "sd": 0.012876
+      },
+      "g0_mean": {
+        "mean": 0.988342,
+        "sd": 0.005016
+      },
+      "g2_mean": {
+        "mean": 0.994331,
+        "sd": 0.00238
+      },
+      "g0_over_g2": {
+        "mean": 0.993975,
+        "sd": 0.003772
+      }
+    },
+    "v3": {
+      "total_loss": {
+        "mean": 1.267195,
+        "sd": 0.011883
+      },
+      "spike_loss": {
+        "mean": 0.017867,
+        "sd": 0.003017
+      },
+      "bulk_loss": {
+        "mean": 1.249328,
+        "sd": 0.012158
+      },
+      "g0_mean": {
+        "mean": 0.97328,
+        "sd": 0.004096
+      },
+      "g2_mean": {
+        "mean": 0.99623,
+        "sd": 0.000611
+      },
+      "g0_over_g2": {
+        "mean": 0.976964,
+        "sd": 0.004361
+      }
+    },
+    "v4": {
+      "total_loss": {
+        "mean": 1.280802,
+        "sd": 0.011981
+      },
+      "spike_loss": {
+        "mean": 0.018597,
+        "sd": 0.003857
+      },
+      "bulk_loss": {
+        "mean": 1.262205,
+        "sd": 0.012919
+      },
+      "g0_mean": {
+        "mean": 0.976794,
+        "sd": 0.005474
+      },
+      "g2_mean": {
+        "mean": 0.995361,
+        "sd": 0.000839
+      },
+      "g0_over_g2": {
+        "mean": 0.981347,
+        "sd": 0.00564
+      }
+    }
+  },
+  "T2_aggressive_lr": {
+    "muon": {
+      "combined_risk": {
+        "mean": 253.609302,
+        "sd": 3.490857
+      },
+      "step3_drift_norm": {
+        "mean": 1.653941,
+        "sd": 0.003732
+      },
+      "final_bulk_drift": {
+        "mean": 22.421595,
+        "sd": 0.155321
+      }
+    },
+    "v3": {
+      "combined_risk": {
+        "mean": 32.121494,
+        "sd": 11.870731
+      },
+      "step3_drift_norm": {
+        "mean": 1.583714,
+        "sd": 0.208732
+      },
+      "final_bulk_drift": {
+        "mean": 7.843712,
+        "sd": 1.410984
+      }
+    },
+    "v4_no_ws": {
+      "combined_risk": {
+        "mean": 32.844535,
+        "sd": 11.807852
+      },
+      "step3_drift_norm": {
+        "mean": 1.587293,
+        "sd": 0.205609
+      },
+      "final_bulk_drift": {
+        "mean": 7.935672,
+        "sd": 1.389363
+      }
+    },
+    "v4_no_brake": {
+      "combined_risk": {
+        "mean": 35.206271,
+        "sd": 14.936879
+      },
+      "step3_drift_norm": {
+        "mean": 1.089835,
+        "sd": 0.195294
+      },
+      "final_bulk_drift": {
+        "mean": 8.188328,
+        "sd": 1.691475
+      }
+    },
+    "v4": {
+      "combined_risk": {
+        "mean": 35.266639,
+        "sd": 15.121467
+      },
+      "step3_drift_norm": {
+        "mean": 1.089835,
+        "sd": 0.195294
+      },
+      "final_bulk_drift": {
+        "mean": 8.192879,
+        "sd": 1.710577
+      }
+    }
+  },
+  "T3_correlated_ph_rlvr": {
+    "muon": {
+      "early_max_step_op": {
+        "mean": 0.078034,
+        "sd": 0.02029
+      },
+      "final_bulk_drift": {
+        "mean": 18.713307,
+        "sd": 0.035811
+      },
+      "combined_risk": {
+        "mean": 175.095508,
+        "sd": 0.669566
+      }
+    },
+    "v3": {
+      "early_max_step_op": {
+        "mean": 0.086311,
+        "sd": 0.004091
+      },
+      "final_bulk_drift": {
+        "mean": 11.883755,
+        "sd": 5.913223
+      },
+      "combined_risk": {
+        "mean": 82.26859,
+        "sd": 71.532206
+      }
+    },
+    "v4_no_phcap": {
+      "early_max_step_op": {
+        "mean": 0.078037,
+        "sd": 0.007115
+      },
+      "final_bulk_drift": {
+        "mean": 11.397714,
+        "sd": 5.414358
+      },
+      "combined_risk": {
+        "mean": 74.729674,
+        "sd": 66.087606
+      }
+    },
+    "v4_no_correb": {
+      "early_max_step_op": {
+        "mean": 0.047226,
+        "sd": 0.002468
+      },
+      "final_bulk_drift": {
+        "mean": 10.060589,
+        "sd": 3.327034
+      },
+      "combined_risk": {
+        "mean": 54.30033,
+        "sd": 32.015061
+      }
+    },
+    "v4": {
+      "early_max_step_op": {
+        "mean": 0.047244,
+        "sd": 0.002445
+      },
+      "final_bulk_drift": {
+        "mean": 9.954637,
+        "sd": 3.329093
+      },
+      "combined_risk": {
+        "mean": 53.244831,
+        "sd": 32.032593
+      }
+    }
+  },
+  "T4_localized_mlp": {
+    "v2": {
+      "g0_mean": {
+        "mean": 0.412834,
+        "sd": 0.061037
+      },
+      "g0_temporal_sd": {
+        "mean": 0.279956,
+        "sd": 0.015133
+      },
+      "final_sig_err": {
+        "mean": 0.028851,
+        "sd": 0.035041
+      },
+      "final_bulk_drift": {
+        "mean": 3.211315,
+        "sd": 2.550711
+      }
+    },
+    "v3": {
+      "g0_mean": {
+        "mean": 0.323296,
+        "sd": 0.205652
+      },
+      "g0_temporal_sd": {
+        "mean": 0.234175,
+        "sd": 0.032604
+      },
+      "final_sig_err": {
+        "mean": 0.447309,
+        "sd": 0.457044
+      },
+      "final_bulk_drift": {
+        "mean": 3.871145,
+        "sd": 2.608607
+      }
+    },
+    "v4": {
+      "g0_mean": {
+        "mean": 0.333642,
+        "sd": 0.198146
+      },
+      "g0_temporal_sd": {
+        "mean": 0.242125,
+        "sd": 0.028419
+      },
+      "final_sig_err": {
+        "mean": 0.422997,
+        "sd": 0.477803
+      },
+      "final_bulk_drift": {
+        "mean": 3.472934,
+        "sd": 2.463803
+      }
+    },
+    "v4_fold": {
+      "g0_mean": {
+        "mean": 0.870338,
+        "sd": 0.126216
+      },
+      "g0_temporal_sd": {
+        "mean": 0.176197,
+        "sd": 0.170252
+      },
+      "final_sig_err": {
+        "mean": 0.021864,
+        "sd": 0.009139
+      },
+      "final_bulk_drift": {
+        "mean": 7.14441,
+        "sd": 3.872576
+      }
+    }
+  },
+  "T5_moe_speed_int8": {
+    "moe_2d_64exp": {
+      "muon": {
+        "ms_per_step": 6.849,
+        "sleep_skip_rate": 0.0,
+        "total_skip_rate": 0.0
+      },
+      "v3": {
+        "ms_per_step": 14.743,
+        "sleep_skip_rate": 0.0189,
+        "total_skip_rate": 0.7689
+      },
+      "v4": {
+        "ms_per_step": 6.847,
+        "sleep_skip_rate": 0.0299,
+        "total_skip_rate": 0.7799
+      },
+      "v4_int8": {
+        "ms_per_step": 7.728,
+        "sleep_skip_rate": 0.0299,
+        "total_skip_rate": 0.7799
+      }
+    },
+    "moe_3d_32exp": {
+      "muon": {
+        "ms_per_step": 15.332,
+        "sleep_skip_rate": 0.0,
+        "total_skip_rate": 0.0,
+        "mom_mb": 8.389
+      },
+      "v3": {
+        "ms_per_step": 18.021,
+        "sleep_skip_rate": 0.0085,
+        "total_skip_rate": 0.7585,
+        "mom_mb": 8.389
+      },
+      "v4": {
+        "ms_per_step": 23.162,
+        "sleep_skip_rate": 0.0098,
+        "total_skip_rate": 0.7598,
+        "mom_mb": 8.389
+      },
+      "v4_int8": {
+        "ms_per_step": 28.363,
+        "sleep_skip_rate": 0.0098,
+        "total_skip_rate": 0.7598,
+        "mom_mb": 2.163
+      }
+    }
+  }
+}

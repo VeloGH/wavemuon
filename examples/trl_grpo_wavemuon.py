@@ -1,13 +1,14 @@
 """
-Drop-in Hugging Face TRL (GRPOTrainer) Integration Example for WaveMuon v2.
+Drop-in Hugging Face TRL (GRPOTrainer) Integration Example for WaveMuon v4.1.
 
-Demonstrates 1-line setup with automatic Per-Head Attention Gating and
-MoE Per-Expert Auto-Sleep for RLVR / GRPO post-training on Qwen2.5, Llama-3,
-or OLMoE models.
+Demonstrates 1-line setup with automatic Per-Head Attention Gating (Correlation-Exact EB +
+Trust-Region Cap), Vectorized 2D MoE Auto-Sleep, optional `@torch.compile` epilogue, and
+optional Native Blockwise `int8` Momentum (`--mom-int8`) for RLVR / GRPO post-training
+on Qwen2.5, Llama-3, or OLMoE models.
 
 Usage:
     pip install torch transformers trl datasets
-    python examples/trl_grpo_wavemuon.py --model Qwen/Qwen2.5-1.5B-Instruct --lr 5e-5
+    python examples/trl_grpo_wavemuon.py --model Qwen/Qwen2.5-1.5B-Instruct --lr 5e-5 --mom-int8
 """
 
 import argparse
@@ -22,7 +23,7 @@ from datasets import Dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from trl import GRPOConfig, GRPOTrainer
 
-from wavemuon import WaveMuon
+from wavemuon import WaveMuonV4
 
 
 BOXED_RE = re.compile(r"\\boxed\{\s*(-?\d+)\s*\}")
@@ -78,6 +79,8 @@ def main():
     parser.add_argument("--max_steps", type=int, default=40)
     parser.add_argument("--per_head", action="store_true", default=True)
     parser.add_argument("--per_expert", action="store_true", default=True)
+    parser.add_argument("--mom_int8", action="store_true", default=False)
+    parser.add_argument("--compile_epilogue", action="store_true", default=False)
     parser.add_argument("--output_dir", type=str, default="./outputs_trl_wavemuon")
     args = parser.parse_args()
 
@@ -88,17 +91,18 @@ def main():
 
     model = AutoModelForCausalLM.from_pretrained(args.model, dtype=dtype)
 
-    # 1-Line WaveMuon v2 Drop-In Optimizer Setup!
-    optimizer = WaveMuon.from_model(
+    # 1-Line WaveMuon v4.1 Drop-In Optimizer Setup!
+    optimizer = WaveMuonV4.from_model(
         model,
         lr=args.lr,
-        weight_decay=0.01,
+        weight_decay=0.0,
         momentum=0.9,
         per_head=args.per_head,
         per_expert=args.per_expert,
-        sketch_cols=64,
-        detrend=True,
-        redist_max=1.25,
+        bucket_max_mb=256.0,
+        mom_int8=args.mom_int8,
+        mom_bf16=args.mom_int8,
+        compile_epilogue=args.compile_epilogue,
         verbose=True,
     )
 
@@ -126,7 +130,7 @@ def main():
         optimizers=(optimizer, None),
     )
     trainer.train()
-    print("Final WaveMuon v2 gate summary:", optimizer.get_gate_summary())
+    print("Final WaveMuon v4.1 gate summary:", optimizer.get_gate_summary())
 
 
 if __name__ == "__main__":

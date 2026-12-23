@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wavemuon"
-version = "3.0.0"
-description = "WaveMuon v3: Distribution-Free, Zero-Overhead Spectral Wavelet Gating (15-Matmul High-Pass, Stratified Sketch, James-Stein Gate, Hierarchical EB, Chunked Bucketing) for Pretraining, RLVR, Multi-Head Attention, and MoE"
+version = "4.1.0"
+description = "WaveMuon v4.1: Distribution-Free Spectral Wavelet Gating (Correlation-Exact EB, Extreme-LR Trust-Region Cap, Vectorized 2D MoE Bucketing, Native Blockwise int8 Momentum) for Pretraining, RLVR, Multi-Head Attention, and Sparse MoE"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
