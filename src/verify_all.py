@@ -967,8 +967,364 @@ def main():
         check("v4.1 Zero-copy contiguous bucket state views stay live in optimizer.state[p]",
               live_ptrs and bkt_rec["Y_prev_cat"] is not None,
               f"live_views={live_ptrs}, Y_prev_cat_shape={tuple(bkt_rec['Y_prev_cat'].shape)}")
+
+        # =====================================================================
+        # SECTION 8: WAVEMUON V5 UPGRADES & P0 FIXES (12 DETERMINISTIC CHECKS)
+        # =====================================================================
+        print("\n=== SECTION 8: WAVEMUON V5 UPGRADES & P0 FIXES (CPU) ===")
+        from wavemuon import (
+            HybridSpectralOptimizer,
+            WaveMuonV5,
+            streaming_wavelet_filtration_v5,
+            wavelet_filtration_v5_bands,
+            V5_SAFE_3BAND_REST,
+            V5_DYADIC_4BAND_REST,
+            V5_CASCADE_3BAND_REST,
+            V5_FAST_12MM_REST,
+        )
+
+        # 8.1 Tangent-Quintic Cascades exact scalar invariants & bf16 overshoot resilience
+        def _eval_chain_np(s_arr, rest):
+            x = 2.25 * s_arr - 2.5 * (s_arr ** 3) + 1.25 * (s_arr ** 5)
+            for a_k, b_k, c_k in rest:
+                x = a_k * x + b_k * (x ** 3) + c_k * (x ** 5)
+            return x
+
+        s_grid = np.linspace(0.0, 1.0, 20001)
+        m02 = s_grid >= 0.02
+        m03 = s_grid >= 0.03
+        y_safe = _eval_chain_np(s_grid, V5_SAFE_3BAND_REST)
+        y_casc = _eval_chain_np(s_grid, V5_CASCADE_3BAND_REST)
+        y_fast = _eval_chain_np(s_grid, V5_FAST_12MM_REST)
+        slope_safe = 2.25 * math.prod(a for a, _, _ in V5_SAFE_3BAND_REST)
+        slope_casc = 2.25 * math.prod(a for a, _, _ in V5_CASCADE_3BAND_REST)
+        # bf16 adversarial overshoot test at sigma_max(X0) = 1.020: safe_3band & dyadic_4band stay <= 1.01
+        U_ov, _, Vh_ov = torch.linalg.svd(torch.randn(32, 64, generator=torch.Generator().manual_seed(801)), full_matrices=False)
+        X_ov = (U_ov @ torch.diag(torch.linspace(1.02, 0.05, 32)) @ Vh_ov).to(torch.bfloat16)
+        def _run_bf16_ov(X0, rest):
+            X = X0.clone()
+            A = X @ X.T; X = 2.25 * X + (-2.5 * A + 1.25 * (A @ A)) @ X
+            for a_k, b_k, c_k in rest:
+                A = X @ X.T; X = a_k * X + (b_k * A + c_k * (A @ A)) @ X
+            return float(torch.linalg.svdvals(X.float())[0].item())
+        ov_safe = _run_bf16_ov(X_ov, V5_SAFE_3BAND_REST)
+        ov_dyad = _run_bf16_ov(X_ov, V5_DYADIC_4BAND_REST)
+        check("v5 Tangent-Quintic Cascades: zero overshoot on [0,1] & safe_3band/dyadic_4band bf16-stable at s=1.02",
+              slope_safe > 96.0 and slope_casc > 142.0
+              and float(y_safe[m02].min()) >= 0.973 and float(y_safe.max()) <= 1.000001
+              and float((y_safe - s_grid).min()) >= -1e-12
+              and float(y_casc[m02].min()) >= 0.9989 and float(y_casc.max()) <= 1.000001
+              and float(y_fast[m03].min()) >= 0.749
+              and ov_safe <= 1.01 and ov_dyad <= 1.01,
+              f"safe_min={y_safe[m02].min():.4f}, casc_min={y_casc[m02].min():.4f}, ov_bf16(1.02): safe={ov_safe:.4f}, dyad={ov_dyad:.4f}")
+
+        # 8.2 dyadic_4band exact 4-band non-collinear ordering & random-matrix spectral safety
+        x1_g = 2.25 * s_grid - 2.5 * (s_grid ** 3) + 1.25 * (s_grid ** 5)
+        f0_g = 2.0 * (s_grid ** 3) - (s_grid ** 5)
+        def _macro_np(u):
+            q = (29.0 / 9.0) * u - (52.0 / 9.0) * (u ** 3) + (32.0 / 9.0) * (u ** 5)
+            return 1.875 * q - 1.25 * (q ** 3) + 0.375 * (q ** 5)
+        y3_g = _macro_np(x1_g)
+        y5_g = _macro_np(y3_g)
+        ord_ok = (
+            float(f0_g.min()) >= -1e-12
+            and float((s_grid - f0_g).min()) >= -1e-12
+            and float((y3_g - s_grid).min()) >= -1e-12
+            and float((y5_g - y3_g).min()) >= -1e-12
+            and float(y5_g.max()) <= 1.000001
+            and float(y5_g[m02].min()) >= 0.969
+        )
+        g82 = torch.Generator().manual_seed(802)
+        max_op_4b = 0.0
+        for _ in range(25):
+            Mr = torch.randn(24, 48, generator=g82) * (10.0 ** float(torch.empty(1).uniform_(-2, 2, generator=g82).item()))
+            g4 = torch.rand(1, 4, generator=g82)
+            w4 = WaveMuonV5._compute_v5_telescoping_weights(g4)
+            Acc4, _, _ = streaming_wavelet_filtration_v5(Mr, w4[0], cascade_mode="dyadic_4band", bf16=False)
+            max_op_4b = max(max_op_4b, float(torch.linalg.matrix_norm(Acc4.float(), ord=2).item()))
+        check("v5 dyadic_4band: exact 0<=F0<=s<=Y3<=Y5<=1 ordering & 25-matrix ||Phi_g||_op <= 1.01",
+              ord_ok and max_op_4b <= 1.01,
+              f"min[0.02]={y5_g[m02].min():.4f}, max_op_25={max_op_4b:.5f}")
+
+        # 8.3 2-Buffer Streaming vs. Materialized Equivalence (safe_3band, dyadic_4band, fast_12mm; tall & wide)
+        g83 = torch.Generator().manual_seed(803)
+        max_stream_err = 0.0
+        for cmode in ("safe_3band", "dyadic_4band", "fast_12mm"):
+            Bw_c = 4 if cmode == "dyadic_4band" else 3
+            for shp in ((2, 32, 64), (2, 64, 32)):
+                Mt = torch.randn(*shp, generator=g83)
+                gt = torch.rand(shp[0], Bw_c, generator=g83)
+                wt = WaveMuonV5._compute_v5_telescoping_weights(gt)
+                Acc_s, Y_s, _ = streaming_wavelet_filtration_v5(
+                    Mt, wt, cascade_mode=cmode, bf16=False, sketch_fn=lambda T: T[:, :, :16]
+                )
+                bands_m = wavelet_filtration_v5_bands(Mt, cascade_mode=cmode, bf16=False)
+                ref = sum(bands_m[k] * wt[:, k].view(-1, 1, 1) for k in range(Bw_c))
+                max_stream_err = max(max_stream_err, float((Acc_s - ref).abs().max().item()))
+                for k in range(Bw_c):
+                    max_stream_err = max(max_stream_err, float((Y_s[k] - bands_m[k][:, :, :16]).abs().max().item()))
+        check("v5 2-Buffer Streaming vs. Materialized Equivalence (< 1e-5 across safe_3band/dyadic_4band/fast_12mm)",
+              max_stream_err < 1e-5,
+              f"max_abs_diff={max_stream_err:.2e}")
+
+        # 8.4 Strictly F_{t-1}-Normalized Probe: Zero Bias under 15x Kronecker Noise + Regime 4 (10 * 0.8^t) Retention
+        g84 = torch.Generator().manual_seed(804)
+        W_zb = torch.nn.Parameter(torch.zeros(32, 64))
+        opt_zb = WaveMuonV5([{"params": [W_zb], "use_matrix": True}], lr=1e-4, bf16=False, sketch_mode="stratified")
+        row_s = torch.linspace(1.0, 15.0, 32).view(32, 1)
+        col_s = torch.linspace(1.0, 15.0, 64).view(1, 64)
+        b_samples = []
+        for t_i in range(80):
+            z_raw = torch.randn(32, 64, generator=g84) / (torch.randn(32, 64, generator=g84).abs().clamp_min(0.25))
+            W_zb.grad = z_raw * row_s * col_s
+            opt_zb.step()
+            if t_i >= 1:
+                b_samples.append(opt_zb.state[W_zb]["b_prev"][0].clone())
+        bs_t = torch.stack(b_samples, dim=0)
+        zb_means = bs_t.mean(dim=0)
+        zb_ses = bs_t.std(dim=0) / math.sqrt(len(b_samples))
+        zb_ok = bool((zb_means.abs() < 3.5 * zb_ses).all().item())
+        U_r4, _, Vh_r4 = torch.linalg.svd(torch.randn(32, 64, generator=g84), full_matrices=False)
+        G_dir = U_r4 @ Vh_r4
+        W_r4 = torch.nn.Parameter(torch.zeros(32, 64))
+        opt_r4 = WaveMuonV5([{"params": [W_r4], "use_matrix": True}], lr=1e-4, bf16=False, sketch_cols=64)
+        min_g_r4 = 1.0
+        for t_i in range(1, 121):
+            W_r4.grad = (10.0 * (0.8 ** t_i)) * G_dir
+            opt_r4.step()
+            if t_i >= 3:
+                min_g_r4 = min(min_g_r4, float(opt_r4.state[W_r4]["g"][0].min().item()))
+        check("v5 F_{t-1}-Normalized Probe: zero bias under 15x Kronecker noise & g >= 0.95 on 120-step 0.8^t decay",
+              zb_ok and min_g_r4 >= 0.95,
+              f"zb_z_max={float((zb_means.abs()/zb_ses).max()):.2f}, min_g_r4={min_g_r4:.4f}")
+
+        # 8.5 Two-Component Paired-Cadence Sketching: <1e-10 temporal var on 100x localized spike + rejects spatial cancellation
+        g85 = torch.Generator().manual_seed(805)
+        W_ps = torch.nn.Parameter(torch.zeros(32, 256))
+        opt_ps = WaveMuonV5([{"params": [W_ps], "use_matrix": True}], lr=1e-4, bf16=False, sketch_mode="stratified", sketch_cols=64, paired_sketch=True)
+        G_loc = torch.randn(32, 256, generator=g85) * 0.01
+        G_loc[:, :16] += 100.0 * torch.randn(32, 16, generator=g85)
+        for _ in range(12):
+            W_ps.grad = G_loc.clone()
+            opt_ps.step()
+        bv_loc_max = float(opt_ps.state[W_ps]["b_var"].max().item())
+        W_sc = torch.nn.Parameter(torch.zeros(16, 128))
+        opt_sc = WaveMuonV5([{"params": [W_sc], "use_matrix": True}], lr=1e-4, bf16=False, sketch_mode="stratified", sketch_cols=64, paired_sketch=True)
+        opt_sc._init_wavemuon_state(W_sc, 1, is_expert=False)
+        st_sc = opt_sc.state[W_sc]
+        rng_sc = np.random.RandomState(805)
+        g_sc_vals = []
+        for s_i in range(1, 41):
+            cur_tile = ((s_i - 1) // 2) % 2
+            mp = (s_i % 2 == 1) and (s_i >= 3)
+            val_s = (10.0 if cur_tile == 0 else -10.0) + 0.01 * rng_sc.randn()
+            opt_sc._update_v2_gates_dense(st_sc, torch.full((1, 3), val_s, dtype=torch.float32), matched_pair=mp)
+            if s_i >= 8:
+                g_sc_vals.append(float(st_sc["g"].max().item()))
+        max_g_sc = max(g_sc_vals)
+        check("v5 Paired-Cadence Sketching: temporal b_var < 1e-10 on 100x tile spike & rejects spatial cancellation",
+              bv_loc_max < 1e-10 and max_g_sc < 0.05,
+              f"bv_loc_max={bv_loc_max:.2e}, max_g_spatial_cancel={max_g_sc:.4f}")
+
+        # 8.6 Bulk-Gated Mean-Floored LM Kronecker-Fisher Safety (dead rows = 1.0, sparse SFT g_bulk=0 -> 1.0)
+        opt_kf = WaveMuonV5([{"params": [torch.nn.Parameter(torch.zeros(16, 16))]}], kronecker_fisher=True, bf16=False)
+        vr_t = torch.ones(1, 32, 1); vr_t[0, 0, 0] = 25.0 * 31.0 / 7.0
+        vc_t = torch.ones(1, 1, 32)
+        pr_open, _ = opt_kf._kronecker_precond(vr_t * (1.0 - 0.95), vc_t * (1.0 - 0.95), step_n=1, g_bulk=torch.tensor([1.0]))
+        pr_sparse, _ = opt_kf._kronecker_precond(vr_t * (1.0 - 0.95), vc_t * (1.0 - 0.95), step_n=1, g_bulk=torch.tensor([0.0]))
+        W_kfn = torch.nn.Parameter(torch.zeros(32, 64))
+        opt_kfn = WaveMuonV5([{"params": [W_kfn], "use_matrix": True}], lr=1.0, weight_decay=0.0, rms_scale="none",
+                             bf16=False, kronecker_fisher=True, kronecker_gate_by_bulk=False, redist_max=1.0, hp_warm_start=False)
+        G_kf = torch.randn(32, 64, generator=g85); G_kf[0] *= 25.0
+        W_kfn.grad = G_kf.clone(); opt_kfn.step()
+        check("v5 Bulk-Gated LM Kronecker (Thm S): dead rows=1.0, 25x outlier~0.447, sparse SFT (g_bulk=0)=1.0",
+              abs(float(pr_open[0, 1:, 0].min()) - 1.0) < 1e-6
+              and abs(float(pr_open[0, 1:, 0].max()) - 1.0) < 1e-6
+              and abs(float(pr_open[0, 0, 0]) - (25.0 ** -0.25)) < 1e-4
+              and abs(float((pr_sparse - 1.0).abs().max())) < 1e-6
+              and torch.isfinite(W_kfn).all().item(),
+              f"pr_dead={float(pr_open[0,1,0]):.4f}, pr_25x={float(pr_open[0,0,0]):.4f}, pr_sparse_max_err={float((pr_sparse-1.0).abs().max()):.2e}")
+
+        # 8.7 Depth-4 MLP EB + Pre-Transposed Momentum & Bucketed vs. Unbucketed Equivalence
+        g87 = torch.Generator().manual_seed(807)
+        W_pt1 = torch.nn.Parameter(torch.randn(64, 32, generator=g87))
+        W_pt2 = torch.nn.Parameter(W_pt1.detach().clone())
+        opt_pt1 = WaveMuonV5([{"params": [W_pt1], "use_matrix": True}], lr=1e-2, bf16=False, pre_transpose_mom=True, bucket_max_mb=0.0)
+        opt_pt2 = WaveMuonV5([{"params": [W_pt2], "use_matrix": True}], lr=1e-2, bf16=False, pre_transpose_mom=False, bucket_max_mb=0.0)
+        for s_i in range(6):
+            gr = torch.randn(64, 32, generator=g87)
+            W_pt1.grad = gr.clone(); W_pt2.grad = gr.clone()
+            py_random.seed(8700 + s_i); opt_pt1.step()
+            py_random.seed(8700 + s_i); opt_pt2.step()
+        pt_diff = float((W_pt1 - W_pt2).abs().max().item())
+        mlp_u = [torch.nn.Parameter(torch.randn(64, 32, generator=g87)) for _ in range(4)]
+        mlp_b = [torch.nn.Parameter(p.detach().clone()) for p in mlp_u]
+        qkv_u = [torch.nn.Parameter(torch.randn(96, 32, generator=g87)) for _ in range(4)]
+        qkv_b = [torch.nn.Parameter(p.detach().clone()) for p in qkv_u]
+        opt_v5u = WaveMuonV5(
+            [{"params": mlp_u, "use_matrix": True}, {"params": qkv_u, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3}],
+            lr=1e-2, bf16=False, bucket_max_mb=0.0, depth_eb_group=1, cascade_mode="dyadic_4band",
+        )
+        opt_v5b = WaveMuonV5(
+            [{"params": mlp_b, "use_matrix": True}, {"params": qkv_b, "use_matrix": True, "num_heads": 6, "split_dim": 0, "pool_groups": 3}],
+            lr=1e-2, bf16=False, bucket_max_mb=256.0, depth_eb_group=1, cascade_mode="dyadic_4band",
+        )
+        for s_i in range(6):
+            for pu, pb in list(zip(mlp_u, mlp_b)) + list(zip(qkv_u, qkv_b)):
+                gr = torch.randn(pu.shape, generator=g87)
+                pu.grad = gr.clone(); pb.grad = gr.clone()
+            py_random.seed(8750 + s_i); opt_v5u.step()
+            py_random.seed(8750 + s_i); opt_v5b.step()
+        bkt_v5_diff = max(float((pu - pb).abs().max().item()) for pu, pb in list(zip(mlp_u, mlp_b)) + list(zip(qkv_u, qkv_b)))
+        mlp_d4 = [torch.nn.Parameter(torch.randn(32, 64, generator=g87)) for _ in range(8)]
+        opt_d4 = WaveMuonV5([{"params": mlp_d4, "use_matrix": True}], lr=1e-2, bf16=False, depth_eb_group=4)
+        for _ in range(5):
+            for p in mlp_d4:
+                p.grad = torch.randn(32, 64, generator=g87)
+            opt_d4.step()
+        d4_rec = opt_d4._bucket_states[tuple(id(p) for p in mlp_d4)]
+        d4_ok = (d4_rec.get("depth_slices") == [(0, 4), (4, 8)]) and ("v_pool_depth" in d4_rec) and (d4_rec["v_pool_depth"].shape == (2, 3))
+        check("v5 Pre-Transposed Mom, Bucketed Equivalence (<1e-5) & Depth-4 MLP Correlation-Exact EB",
+              pt_diff < 1e-5 and bkt_v5_diff < 1e-5 and d4_ok,
+              f"pre_tr_diff={pt_diff:.2e}, bkt_diff={bkt_v5_diff:.2e}, depth_slices={d4_rec.get('depth_slices')}")
+
+        # 8.8 Fix P0.3: load_state_dict() bfloat16 Resume Round-Trip preserves ALL fp32 stats & matches uninterrupted run
+        g88 = torch.Generator().manual_seed(808)
+        W_bf1 = torch.nn.Parameter(torch.randn(32, 64, generator=g88).to(torch.bfloat16))
+        E_bf1 = torch.nn.Parameter(torch.randn(64, 32, generator=g88).to(torch.bfloat16))
+        W_bf2 = torch.nn.Parameter(W_bf1.detach().clone())
+        E_bf2 = torch.nn.Parameter(E_bf1.detach().clone())
+        opt_bf1 = WaveMuonV5(
+            [{"params": [W_bf1], "use_matrix": True}, {"params": [E_bf1], "use_matrix": False}],
+            lr=1e-2, bf16=False, mom_int8=True, aux_mom_int8=True, aux_int8_min_numel=512, kronecker_fisher=True,
+        )
+        for s_i in range(4):
+            gw = torch.randn(32, 64, generator=g88).to(torch.bfloat16)
+            ge = torch.randn(64, 32, generator=g88).to(torch.bfloat16)
+            W_bf1.grad = gw.clone(); E_bf1.grad = ge.clone()
+            opt_bf1.step()
+        W_bf2.data.copy_(W_bf1.data); E_bf2.data.copy_(E_bf1.data)
+        opt_bf2 = WaveMuonV5(
+            [{"params": [W_bf2], "use_matrix": True}, {"params": [E_bf2], "use_matrix": False}],
+            lr=1e-2, bf16=False, mom_int8=True, aux_mom_int8=True, aux_int8_min_numel=512, kronecker_fisher=True,
+        )
+        opt_bf2.load_state_dict(opt_bf1.state_dict())
+        opt_bf2._global_step = opt_bf1._global_step
+        st_rel = opt_bf2.state[W_bf2]
+        st_aux = opt_bf2.state[E_bf2]
+        dtypes_ok = (
+            st_rel["b_mean"].dtype == torch.float32
+            and st_rel["b_var"].dtype == torch.float32
+            and st_rel["g"].dtype == torch.float32
+            and st_rel["vr"].dtype == torch.float32
+            and st_rel["M"]["scale"].dtype == torch.float32
+            and st_rel["M"]["q"].dtype == torch.int8
+            and st_aux["exp_avg"]["scale"].dtype == torch.float32
+            and st_aux["exp_avg_sq"]["lo"].dtype == torch.float32
+            and st_aux["exp_avg_sq"]["q"].dtype == torch.uint8
+        )
+        for s_i in range(4, 8):
+            gw = torch.randn(32, 64, generator=g88).to(torch.bfloat16)
+            ge = torch.randn(64, 32, generator=g88).to(torch.bfloat16)
+            W_bf1.grad = gw.clone(); E_bf1.grad = ge.clone(); opt_bf1.step()
+            W_bf2.grad = gw.clone(); E_bf2.grad = ge.clone(); opt_bf2.step()
+        resume_diff = max(float((W_bf1 - W_bf2).float().abs().max().item()), float((E_bf1 - E_bf2).float().abs().max().item()))
+        check("Fix P0.3 load_state_dict() bfloat16 Resume preserves fp32/int8/log-uint8 & matches uninterrupted run",
+              dtypes_ok and resume_diff < 1e-4,
+              f"dtypes_ok={dtypes_ok}, resume_max_diff={resume_diff:.2e}")
+
+        # 8.9 Fixes P0.1 & P0.2: Smooth aux_lr, 2D embed decay, vectorized _foreach Aux-AdamW & log2-uint8 zero-underflow
+        class _MiniAuxModel(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.embed_tokens = nn.Embedding(64, 32)
+                self.norm = nn.LayerNorm(32)
+                self.mlp_fc = nn.Linear(32, 32, bias=False)
+                self.router = nn.Linear(32, 4, bias=False)
+                self.lm_head = nn.Linear(32, 64, bias=False)
+        ma = _MiniAuxModel()
+        opt_49 = WaveMuonV5.from_model(ma, lr=4.9e-4, weight_decay=0.05, bf16=False)
+        opt_50 = WaveMuonV5.from_model(ma, lr=5.0e-4, weight_decay=0.05, bf16=False)
+        aux_lr_49 = [g["lr"] for g in opt_49.param_groups if not g["use_matrix"]][0]
+        aux_lr_50 = [g["lr"] for g in opt_50.param_groups if not g["use_matrix"]][0]
+        aux_ratio = aux_lr_49 / aux_lr_50
+        wd_by_p = {id(p): g["weight_decay"] for g in opt_50.param_groups for p in g["params"]}
+        wd_split_ok = (
+            wd_by_p[id(ma.embed_tokens.weight)] == 0.05
+            and wd_by_p[id(ma.lm_head.weight)] == 0.05
+            and wd_by_p[id(ma.norm.weight)] == 0.0
+            and wd_by_p[id(ma.router.weight)] == 0.0
+        )
+        v_wide = torch.tensor([1e-3, 1e-5, 1e-7, 1e-9, 1e-11, 1e-13, 0.0] + [1e-6] * 121, dtype=torch.float32)
+        v_rec = WaveMuonV5._unpack_log_uint8_block(WaveMuonV5._pack_log_uint8_block(v_wide), torch.device("cpu"))
+        prec_true = 1.0 / (v_wide[:6].sqrt() + 1e-8)
+        prec_rec = 1.0 / (v_rec[:6].sqrt() + 1e-8)
+        max_prec_err = float((prec_rec / prec_true - 1.0).abs().max().item())
+        exact_zero_ok = float(v_rec[6].item()) == 0.0
+        check("Fixes P0.1 & P0.2: smooth aux_lr, 2D embed wd split & log2-uint8 exp_avg_sq (<5% err over 10 decades)",
+              abs(aux_ratio - 0.98) < 1e-6 and wd_split_ok and max_prec_err < 0.05 and exact_zero_ok,
+              f"aux_ratio={aux_ratio:.3f}, wd_split={wd_split_ok}, log_u8_max_prec_err={max_prec_err:.4f}")
+
+        # 8.10 GPU-Guarded Pretrained Anchor Decay & Soft Row-Cautious Mask
+        g810 = torch.Generator().manual_seed(810)
+        W_anc_ref = torch.randn(32, 64, generator=g810)
+        W_anc = torch.nn.Parameter(W_anc_ref.clone() + 0.5)
+        opt_anc = WaveMuonV5(
+            [{"params": [W_anc], "use_matrix": True}],
+            lr=0.1, weight_decay=0.0, anchor_decay=1.0, anchor_params={id(W_anc): W_anc_ref}, bf16=False,
+        )
+        d0 = float((W_anc - W_anc_ref).norm().item())
+        for _ in range(5):
+            W_anc.grad = torch.zeros_like(W_anc)
+            opt_anc.step()
+        d1 = float((W_anc - W_anc_ref).norm().item())
+        D_cm = torch.ones(1, 2, 16)
+        G_cm = torch.ones(1, 2, 16); G_cm[0, 1] = -1.0
+        opt_cm = WaveMuonV5([{"params": [torch.nn.Parameter(torch.zeros(2, 16))]}], cautious_rows=True, cautious_tau=0.15, cautious_floor=0.25, bf16=False)
+        D_cm_out = opt_cm._apply_cautious_rows(D_cm.clone(), G_cm)
+        check("v5 Anchor Decay pulls toward W_anchor & Soft Cautious Rows damps cos=-1 to floor, keeps cos=+1 at 1.0",
+              d1 < d0 * 0.65 and abs(float(D_cm_out[0, 0, 0]) - 1.0) < 1e-6 and abs(float(D_cm_out[0, 1, 0]) - 0.25) < 1e-6,
+              f"anchor_dist: {d0:.3f}->{d1:.3f}, cautious_rows=[{float(D_cm_out[0,0,0]):.2f}, {float(D_cm_out[0,1,0]):.2f}]")
+
+        # 8.11 Fixes P0.4 & P0.5: sketch_int8 2x compression + _step_bucketed_muon _foreach parity
+        g811 = torch.Generator().manual_seed(811)
+        Y_fp = torch.randn(3, 4, 32, 64, generator=g811)
+        Y_pk = WaveMuonV5._pack_sketch_cache(Y_fp, use_int8=True)
+        Y_un = WaveMuonV5._unpack_sketch_cache(Y_pk, torch.float32)
+        sk_cos = float(torch.nn.functional.cosine_similarity(Y_fp.flatten().unsqueeze(0), Y_un.flatten().unsqueeze(0)).item())
+        sk_ratio = (Y_pk["q"].numel() * 1 + Y_pk["scale"].numel() * 4) / (Y_fp.numel() * 2)
+        mu_u = [torch.nn.Parameter(torch.randn(32, 64, generator=g811)) for _ in range(4)]
+        mu_b = [torch.nn.Parameter(p.detach().clone()) for p in mu_u]
+        opt_mu_u = HybridSpectralOptimizer([{"params": mu_u, "use_matrix": True}], mode="muon", lr=1e-2, bf16=False, bucket_max_mb=0.0)
+        opt_mu_b = HybridSpectralOptimizer([{"params": mu_b, "use_matrix": True}], mode="muon", lr=1e-2, bf16=False, bucket_max_mb=256.0)
+        for _ in range(5):
+            for pu, pb in zip(mu_u, mu_b):
+                gr = torch.randn(32, 64, generator=g811)
+                pu.grad = gr.clone(); pb.grad = gr.clone()
+            opt_mu_u.step(); opt_mu_b.step()
+        mu_diff = max(float((pu - pb).abs().max().item()) for pu, pb in zip(mu_u, mu_b))
+        check("Fixes P0.4 & P0.5: sketch_int8 (~0.5x bf16, cos>0.9995) & Muon _foreach bucketed parity (<1e-5)",
+              sk_cos > 0.9995 and sk_ratio < 0.55 and mu_diff < 1e-5,
+              f"sketch_i8_cos={sk_cos:.6f}, vs_bf16={sk_ratio:.2f}x, muon_bkt_diff={mu_diff:.2e}")
+
+        # 8.12 WaveMuonV5.from_model Full End-to-End Smoke Test (dyadic_4band + GQA + MoE + all int8 paths)
+        mini_v5 = _MiniMoEBlock()
+        opt_v5_fm = WaveMuonV5.from_model(
+            mini_v5, lr=1e-2, per_head=True, per_expert=True, bf16=False,
+            cascade_mode="dyadic_4band", mom_int8=True, aux_mom_int8=True, aux_int8_min_numel=64,
+        )
+        for _ in range(5):
+            opt_v5_fm.zero_grad(set_to_none=True)
+            loss_v5 = mini_v5(torch.randn(8, 64))
+            loss_v5.backward()
+            opt_v5_fm.step()
+        v5_finite = all(torch.isfinite(p).all().item() for p in mini_v5.parameters())
+        v5_sum = opt_v5_fm.get_gate_summary()
+        check("WaveMuonV5.from_model full end-to-end smoke test (dyadic_4band + GQA + MoE + all int8 paths)",
+              v5_finite and len(v5_sum["mean"]) == 4 and v5_sum.get("moe_zero_grad_skip_rate", 0.0) == 0.5,
+              f"finite={v5_finite}, bands={len(v5_sum['mean'])}, zero_skip={v5_sum.get('moe_zero_grad_skip_rate', 0.0):.2f}")
     except ImportError:
-        print("\n[Note] PyTorch not installed in this Python env; skipped Section 7B PyTorch v4 checks.")
+        print("\n[Note] PyTorch not installed in this Python env; skipped Section 7B/8 PyTorch checks.")
 
     print(f"\nSUMMARY: {PASS} PASSED, {FAIL} FAILED")
     if FAIL > 0:

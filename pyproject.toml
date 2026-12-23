@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wavemuon"
-version = "4.1.0"
-description = "WaveMuon v4.1: Distribution-Free Spectral Wavelet Gating (Correlation-Exact EB, Extreme-LR Trust-Region Cap, Vectorized 2D MoE Bucketing, Native Blockwise int8 Momentum) for Pretraining, RLVR, Multi-Head Attention, and Sparse MoE"
+version = "5.0.0"
+description = "WaveMuon v5: Zero-Overshoot Tangent-Quintic Cascades, 4-Band Spectral Filtration, Triton SYRK, Correlation-Exact EB, and Native <40 GiB int8 MoE Optimization"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -20,6 +20,7 @@ keywords = [
     "rlvr",
     "grpo",
     "moe",
+    "triton",
     "pytorch",
 ]
 dependencies = [
@@ -40,4 +41,4 @@ dev = [
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-py-modules = ["wavemuon"]
+py-modules = ["wavemuon", "triton_syrk"]
